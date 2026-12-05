@@ -34,3 +34,6 @@ venv/
 # Testing & coverage
 coverage/
 .nyc_output/
+
+# Local AI log draft (never commit)
+.ai-log-draft.md

@@ -2,6 +2,8 @@
 
 Acest document descrie pașii exacți pentru publicarea aplicației **P48** pe Railway cu serviciu web, worker de fundal și bază de date PostgreSQL 16.
 
+- **URL live de producție**: `https://p48-live-chat-production.up.railway.app`
+
 ---
 
 ## 1. Crearea proiectului și a bazei de date
@@ -27,7 +29,8 @@ Acest document descrie pașii exacți pentru publicarea aplicației **P48** pe R
    - `SEED_AGENT_PASSWORD=<parolă puternică>`
    - `SEED_VISITOR_PASSWORD=<parolă puternică>`
    - `LOGIN_RATE_LIMIT_MAX=10` (opțional)
-4. Activează **Public Networking -> Generate Domain** pentru a obține URL-ul public `https://<domeniu>.up.railway.app`.
+4. Activează **Public Networking -> Generate Domain** pentru a obține URL-ul public `https://p48-live-chat-production.up.railway.app`.
+   > **Important (evitare `HTTP 502`):** În **Settings -> Public Networking**, mapează portul public pe **`8080`** (portul pe care ascultă Fastify via `PORT` injectat de Railway), nu pe `3000`. O neconcordanță între portul din Public Networking (`3000`) și portul procesului (`8080`) produce `HTTP 502`.
 
 ---
 
@@ -36,7 +39,7 @@ Acest document descrie pașii exacți pentru publicarea aplicației **P48** pe R
 1. În același proiect Railway, adaugă un al doilea serviciu (**+ New -> GitHub Repo -> p48-live-chat**).
 2. În **Settings -> Deploy**:
    - **Custom Start Command**: `npm run worker`
-   - Nu este necesar domeniu public pentru worker.
+   - Nu activa domeniu public (**Public Networking** rămâne dezactivat — `worker` nu expune port HTTP).
 3. În **Variables**, adaugă:
    - `NODE_ENV=production`
    - `DATABASE_URL=${{Postgres.DATABASE_URL}}`

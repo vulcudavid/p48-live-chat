@@ -17,7 +17,7 @@ Sursă: [`docs/brief.md`](./brief.md) — **P48 · Live chat de suport cu consol
 | REQ-M07 | Transcrieri & istoric: transcrieri trimise pe email la cerere, evaluarea conversației de către vizitator și căutare în istoric | TODO | — | — | — |
 | REQ-M08 | SLA: timp de prim răspuns și de rezolvare, alerte către supervizor la depășire și raport pe agent / zi / oră | TODO | — | — | — |
 | REQ-M09 | Analize: întrebări frecvente (grupare pe cuvinte-cheie), ore de vârf și rata de conversații abandonate | TODO | — | — | — |
-| REQ-M10 | Roluri și control acces: `vizitator`, `agent`, `supervizor`, `admin` | IN_PROGRESS | `migrations/001_init.sql`, `src/db/seed.ts`, `src/routes/auth.ts` | `tests/seed.test.ts`, `tests/auth.test.ts` | — |
+| REQ-M10 | Roluri și control acces: `vizitator`, `agent`, `supervizor`, `admin` | IN_PROGRESS | `migrations/001_init.sql`, `src/db/seed.ts`, `src/routes/auth.ts` | `tests/seed.test.ts`, `tests/auth.test.ts` | `https://p48-live-chat-production.up.railway.app` (`/health` 200 DB real, `/login` + 4 roluri `PASS` în `scripts/smoke.sh`, `worker` Online, CI verde pe `main`) |
 
 ## 2. Cerințe tehnice specifice
 
