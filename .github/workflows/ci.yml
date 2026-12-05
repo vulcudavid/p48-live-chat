@@ -16,21 +16,23 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgrespassword
-          POSTGRES_DB: web2_lab
+          POSTGRES_DB: p48_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d web2_lab"
+          --health-cmd "pg_isready -U postgres -d p48_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
     env:
-      DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/web2_lab?schema=public
-      AUTH_SECRET: ci-test-auth-secret-ulbs-2026
-      NEXT_PUBLIC_APP_URL: http://localhost:3000
-      NEXT_PUBLIC_ENABLE_DEMO_LOGIN: "false"
-      STORAGE_PATH: ./storage
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgrespassword@localhost:5432/p48_test
+      SESSION_SECRET: ci-test-session-secret-p48-minimum-32-chars
+      SEED_ADMIN_PASSWORD: ci-admin-password-123
+      SEED_SUPERVISOR_PASSWORD: ci-supervisor-password-123
+      SEED_AGENT_PASSWORD: ci-agent-password-123
+      SEED_VISITOR_PASSWORD: ci-visitor-password-123
 
     steps:
       - name: Checkout repository
@@ -39,23 +41,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run database migrations
-        run: npx prisma migrate deploy
-
       - name: Run ESLint
         run: npm run lint
 
-      - name: Run tests
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run tests against PostgreSQL 16
         run: npm test
 
       - name: Build application
         run: npm run build
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
 
       - name: Run ledger lint
         run: python3 docs/agents/tools/ledger-lint.py

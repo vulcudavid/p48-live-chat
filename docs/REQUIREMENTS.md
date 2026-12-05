@@ -1,0 +1,48 @@
+# Matrice de Trasabilitate a Cerințelor (P48)
+
+Sursă: [`docs/brief.md`](./brief.md) — **P48 · Live chat de suport cu consolă de agenți**.
+
+> **Legendă status:** `TODO` | `IN_PROGRESS` | `DONE`
+
+## 1. Cerințe funcționale (Must)
+
+| ID | requirement | status | code | test | live proof |
+|---|---|---|---|---|---|
+| REQ-M01 | Widget încorporabil printr-un singur tag `<script>`, cu identificare opțională a vizitatorului și istoric per vizitator (cookie / cont) | TODO | — | — | — |
+| REQ-M02 | Widget: indicator „agentul scrie”, confirmare de livrare / citire și suport pentru fișiere | TODO | — | — | — |
+| REQ-M03 | Consola de agenți: conversații active, coada de așteptare, prezență (`online` / `ocupat` / `pauză`) și limita de conversații simultane per agent | TODO | — | — | — |
+| REQ-M04 | Consola de agenți: răspunsuri predefinite cu variabile, note interne și transfer la alt agent sau departament | TODO | — | — | — |
+| REQ-M05 | Rutare pe departament / competență (din pagina de unde scrie vizitatorul sau din întrebarea inițială) și pe încărcare (cel mai puțin ocupat), cu fallback în coadă și timp estimat afișat vizitatorului | TODO | — | — | — |
+| REQ-M06 | Offline: în afara programului sau fără agenți disponibili, conversația devine tichet cu email de confirmare; agentul răspunde din consolă și vizitatorul primește email | TODO | — | — | — |
+| REQ-M07 | Transcrieri & istoric: transcrieri trimise pe email la cerere, evaluarea conversației de către vizitator și căutare în istoric | TODO | — | — | — |
+| REQ-M08 | SLA: timp de prim răspuns și de rezolvare, alerte către supervizor la depășire și raport pe agent / zi / oră | TODO | — | — | — |
+| REQ-M09 | Analize: întrebări frecvente (grupare pe cuvinte-cheie), ore de vârf și rata de conversații abandonate | TODO | — | — | — |
+| REQ-M10 | Roluri și control acces: `vizitator`, `agent`, `supervizor`, `admin` | IN_PROGRESS | `migrations/001_init.sql`, `src/db/seed.ts`, `src/routes/auth.ts` | `tests/seed.test.ts`, `tests/auth.test.ts` | — |
+
+## 2. Cerințe tehnice specifice
+
+| ID | requirement | status | code | test | live proof |
+|---|---|---|---|---|---|
+| REQ-T01 | Transport în timp real (WebSocket) cu reconectare și resincronizare (mesajele trimise offline se livrează o dată, în ordine); test de ordonare cu mesaje sosite dezordonat | TODO | — | — | — |
+| REQ-T02 | Prezența agenților consistentă (un agent deconectat brusc e scos din rutare după un timeout, iar conversațiile lui sunt redistribuite); test cu timp simulat | TODO | — | — | — |
+| REQ-T03 | Izolare & securitate widget: izolat de pagina gazdă (`iframe` sau `shadow DOM`), sub 50 KB, încărcare CSP-friendly, fără date sensibile stocate în `localStorage` | TODO | — | — | — |
+| REQ-T04 | Rutare pură: rutarea este o funcție pură peste starea agenților și a cozii, testată automat | TODO | — | — | — |
+
+## 3. Reguli Twist
+
+| ID | requirement | status | code | test | live proof |
+|---|---|---|---|---|---|
+| REQ-W01 | Ordonare și deduplicare pe bază de ID de mesaj și secvență per conversație (nu timestamp de client) | TODO | — | — | — |
+| REQ-W02 | Preluarea conversațiilor unui agent deconectat fără pierderea contextului (vizitatorul vede „te-am transferat la...”) | TODO | — | — | — |
+| REQ-W03 | Coada corectă: FIFO cu prioritate pentru revenirile aceluiași vizitator și pentru paginile de checkout | TODO | — | — | — |
+| REQ-W04 | Estimarea timpului de așteptare învățată din istoricul real | TODO | — | — | — |
+
+## 4. Definition of Done (DoD)
+
+| ID | requirement | status | code | test | live proof |
+|---|---|---|---|---|---|
+| REQ-D01 | Widget-ul a rulat pe un site real minim 10 zile, cu minim 2 agenți reali și conversații reale anonimizate (`PILOT.md`) | TODO | — | — | — |
+| REQ-D02 | Ordonarea și deduplicarea mesajelor au minim 6 teste automate, inclusiv reconectare | TODO | — | — | — |
+| REQ-D03 | Un agent deconectat e scos din rutare și conversațiile lui sunt preluate (test cu timp simulat) | TODO | — | — | — |
+| REQ-D04 | Conversația offline devine tichet și primește răspuns prin email (demonstrabil) | TODO | — | — | — |
+| REQ-D05 | Persoana care răspundea înainte a folosit consola; interviul și feedback-ul sunt în `INTERVIEW.md` | TODO | — | — | — |
