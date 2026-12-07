@@ -59,6 +59,9 @@ const LOGIN_HTML = `<!doctype html>
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.user) {
         msg.textContent = "Autentificat ca " + data.user.email + " (" + data.user.role + ")";
+        if (["admin", "supervizor", "agent"].includes(data.user.role)) {
+          window.location.href = "/dashboard";
+        }
       } else {
         msg.textContent = data.error || "Eroare la autentificare";
       }

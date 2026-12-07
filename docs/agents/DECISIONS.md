@@ -48,3 +48,29 @@ Proiectul **P48 · Live chat de suport cu consolă de agenți** necesită comuni
 - Necesită configurarea variabilelor de mediu în Railway (`DATABASE_URL`, `SESSION_SECRET`, `SEED_*_PASSWORD`) înainte de primul deploy.
 - Testele de integrare au nevoie de o instanță PostgreSQL 16 (furnizată de `docker-compose.yml` local și `services.postgres` în GitHub Actions).
 - Fiecare modul viitor își va adăuga propria migrare SQL incrementală (`002_*.sql`, etc.) și contractele în `docs/agents/CONTRACTS.md`.
+
+---
+
+## D-002: Transport real-time (WebSocket nativ `ws` + persistență PostgreSQL) și Widget Embeddable izolat (Shadow DOM + allowlist per workspace)
+
+- **Data**: 2026-12-07
+- **Status**: approved
+- **Autor**: Agent AI / Echipa P48
+
+### 1. Context
+Pentru pornirea pilotului live de minim 10 zile pe `https://app-camin-rehearsal.vercel.app` cu 2 agenți reali (`INTERVIEW.md`), Modulul 1 + Widget MVP trebuie să acopere conversații persistente în timp real (inclusiv mesaje trimise când agenții sunt offline), prioritizare (`urgentă`, `normală`, `scăzută`), răspunsuri rapide (`canned_responses`), widget încorporabil `<script>` sub 50 KB (`REQ-M01`, `REQ-T03`) și dashboard de agenți (`REQ-M03`, `REQ-M04`, `REQ-T01`, `REQ-W01`).
+
+### 2. Alternative Analizate
+- **Opțiunea A (Aleasă)**: **WebSocket nativ (`ws`) atașat pe serverul HTTP Fastify (`/ws`) cu persistență tranzacțională în PostgreSQL (`seq` monotonic per conversație + deduplicare pe `client_msg_id`), reconectare cu backoff + `chat:sync` și fallback REST**, combinat cu **widget JS self-contained livrat la `GET /widget.js` (<50 KB), izolat în Shadow DOM (`attachShadow`), persistare sesiune vizitator în `localStorage` și validare strictă `Origin` / `workspaceKey` pe CORS + WS upgrade**.
+- **Opțiunea B (Respinsă)**: Socket.IO — adaugă dependențe noi și ~50 KB la client, depășind bugetul widget `<50 KB` (`REQ-T03`).
+- **Opțiunea C (Respinsă)**: Polling HTTP simplu + CSS global fără Shadow DOM — latență mare și risc de coliziune CSS cu aplicația gazdă Vercel.
+
+### 3. Decizia Adoptată
+- **Transport real-time (`/ws`)**: Upgrade HTTP nativ via `ws` (`noServer: true`). Agenții se autentifică prin cookie-ul `p48_session` (`admin` | `supervizor` | `agent`); vizitatorii se autentifică prin `workspaceKey`, `visitorToken` și `conversationId` + verificarea header-ului `Origin`. Fiecare mesaj este scris tranzacțional în PostgreSQL cu `seq` monotonic per conversație și unicitate pe `(conversation_id, client_msg_id)` pentru deduplicare. Reconectarea rulează backoff exponențial și sincronizare `chat:sync` (`afterSeq`), iar trimiterea are fallback automat pe REST (`POST /api/widget/conversations/:id/messages`).
+- **Widget izolat (`GET /widget.js`)**: Tag `<script src=".../widget.js" data-workspace-key="camin-pilot"></script>`, montat în `#p48-chat-root` cu `attachShadow({ mode: "open" })` (CSS complet izolat de pagina gazdă). Persistă `{ visitorToken, conversationId, lastSeq }` în `localStorage` sub cheia `p48_widget:<workspaceKey>` pentru reluarea istoricului la refresh.
+- **Allowlist origini per workspace**: Tabela `workspaces` stochează `allowed_origins` (pre-populat pentru `camin-pilot` cu `https://app-camin-rehearsal.vercel.app`, `http://localhost:*`, `http://127.0.0.1:*`), aplicat atât pe CORS/REST (`/api/widget/*`), cât și pe handshake-ul WebSocket `/ws`.
+
+### 4. Consecințe
+- Migrarea incrementală `migrations/002_conversations_and_widget.sql` adaugă `workspaces`, `workspace_members`, `conversations`, `messages` și `canned_responses`.
+- Seed-ul adaugă workspace-ul `camin-pilot`, al doilea agent (`agent2@camin.local`) și cele 3 șabloane FAQ/canned responses din `INTERVIEW.md`.
+- Orice origin neautorizat primește `403 Forbidden` fără headere CORS pe REST și refuz `403` la upgrade-ul WS.

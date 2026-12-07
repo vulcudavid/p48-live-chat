@@ -1,0 +1,265 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { Pool } from "pg";
+import { getSessionUser, SESSION_COOKIE_NAME, type AuthUser } from "../auth/session.js";
+import type { AppConfig } from "../config.js";
+import type { RealtimeHub } from "../chat/realtime.js";
+import {
+  addMessage,
+  getConversationForAgent,
+  getDefaultWorkspaceForAgent,
+  listCannedResponses,
+  listConversations,
+  listMessages,
+  markConversationRead,
+  normalizePriority,
+  normalizeStatus,
+  updateConversation,
+  upsertCannedResponse,
+  type WorkspaceRecord,
+} from "../chat/service.js";
+
+async function requireAgentContext(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  pool: Pool,
+  config: AppConfig
+): Promise<{ user: AuthUser; workspace: WorkspaceRecord } | null> {
+  const rawToken = request.cookies[SESSION_COOKIE_NAME] ?? "";
+  const user = await getSessionUser(pool, rawToken, config.sessionSecret);
+  if (!user) {
+    await reply.code(401).send({ error: "Unauthorized" });
+    return null;
+  }
+  if (user.role === "vizitator") {
+    await reply.code(403).send({ error: "Forbidden" });
+    return null;
+  }
+  const workspace = await getDefaultWorkspaceForAgent(pool, user.id);
+  if (!workspace) {
+    await reply.code(404).send({ error: "Workspace not found" });
+    return null;
+  }
+  return { user, workspace };
+}
+
+export function registerConversationRoutes(
+  app: FastifyInstance,
+  deps: { config: AppConfig; pool: Pool; realtime: RealtimeHub }
+): void {
+  const { config, pool, realtime } = deps;
+
+  app.get<{
+    Querystring: { status?: string; priority?: string };
+  }>("/api/conversations", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const rawStatus = request.query.status?.trim();
+    const rawPriority = request.query.priority?.trim();
+
+    const status =
+      rawStatus && rawStatus !== "all" ? normalizeStatus(rawStatus) : undefined;
+    if (rawStatus && rawStatus !== "all" && !status) {
+      return reply.code(400).send({ error: "Invalid status filter" });
+    }
+
+    const priority =
+      rawPriority && rawPriority !== "all" ? normalizePriority(rawPriority) : undefined;
+    if (rawPriority && rawPriority !== "all" && !priority) {
+      return reply.code(400).send({ error: "Invalid priority filter" });
+    }
+
+    const conversations = await listConversations(pool, ctx.workspace.id, {
+      status: status ?? undefined,
+      priority: priority ?? undefined,
+    });
+
+    return reply.code(200).send({
+      workspace: {
+        id: ctx.workspace.id,
+        name: ctx.workspace.name,
+        publicKey: ctx.workspace.publicKey,
+      },
+      conversations,
+    });
+  });
+
+  app.get<{
+    Params: { id: string };
+    Querystring: { afterSeq?: string; markRead?: string };
+  }>("/api/conversations/:id", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    let conversation = await getConversationForAgent(pool, request.params.id, ctx.workspace.id);
+    if (!conversation) {
+      return reply.code(404).send({ error: "Conversation not found" });
+    }
+
+    const shouldMarkRead = request.query.markRead !== "false";
+    if (shouldMarkRead && conversation.unreadAgentCount > 0) {
+      const updated = await markConversationRead(pool, conversation.id, ctx.workspace.id);
+      if (updated) {
+        conversation = updated;
+        realtime.broadcastConversationUpdated(ctx.workspace.id, updated);
+      }
+    }
+
+    const rawAfter = Number(request.query.afterSeq ?? 0);
+    const afterSeq = Number.isFinite(rawAfter) && rawAfter > 0 ? Math.floor(rawAfter) : 0;
+    const messages = await listMessages(pool, conversation.id, afterSeq);
+
+    return reply.code(200).send({ conversation, messages });
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { body?: unknown; clientMsgId?: unknown };
+  }>("/api/conversations/:id/messages", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const existing = await getConversationForAgent(pool, request.params.id, ctx.workspace.id);
+    if (!existing) {
+      return reply.code(404).send({ error: "Conversation not found" });
+    }
+
+    const text = typeof request.body?.body === "string" ? request.body.body.trim() : "";
+    if (!text || text.length > 4000) {
+      return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
+    }
+
+    const clientMsgId =
+      typeof request.body?.clientMsgId === "string" && request.body.clientMsgId.trim()
+        ? request.body.clientMsgId.trim()
+        : randomUUID();
+
+    const result = await addMessage(pool, {
+      conversationId: existing.id,
+      senderType: "agent",
+      senderUserId: ctx.user.id,
+      senderName: ctx.user.name,
+      body: text,
+      clientMsgId,
+    });
+
+    if (!result.deduplicated) {
+      realtime.broadcastMessage(ctx.workspace.id, result.conversation, result.message);
+      realtime.broadcastConversationUpdated(ctx.workspace.id, result.conversation);
+    }
+
+    return reply.code(result.deduplicated ? 200 : 201).send({
+      message: result.message,
+      conversation: result.conversation,
+      deduplicated: result.deduplicated,
+    });
+  });
+
+  app.patch<{
+    Params: { id: string };
+    Body: { priority?: unknown; status?: unknown; assignToMe?: unknown; markRead?: unknown };
+  }>("/api/conversations/:id", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const body = request.body ?? {};
+    const patch: {
+      priority?: "urgentă" | "normală" | "scăzută";
+      status?: "open" | "resolved";
+      assignedAgentId?: string | null;
+      markRead?: boolean;
+    } = {};
+
+    if (body.priority !== undefined) {
+      const p = normalizePriority(body.priority);
+      if (!p) {
+        return reply.code(400).send({ error: "Invalid priority" });
+      }
+      patch.priority = p;
+    }
+
+    if (body.status !== undefined) {
+      const s = normalizeStatus(body.status);
+      if (!s) {
+        return reply.code(400).send({ error: "Invalid status" });
+      }
+      patch.status = s;
+    }
+
+    if (body.assignToMe === true) {
+      patch.assignedAgentId = ctx.user.id;
+    }
+
+    if (body.markRead === true) {
+      patch.markRead = true;
+    }
+
+    const updated = await updateConversation(pool, request.params.id, ctx.workspace.id, patch);
+    if (!updated) {
+      return reply.code(404).send({ error: "Conversation not found" });
+    }
+
+    realtime.broadcastConversationUpdated(ctx.workspace.id, updated);
+    return reply.code(200).send({ conversation: updated });
+  });
+
+  app.get("/api/canned-responses", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+    const cannedResponses = await listCannedResponses(pool, ctx.workspace.id);
+    return reply.code(200).send({ cannedResponses });
+  });
+
+  app.post<{
+    Body: {
+      slug?: unknown;
+      category?: unknown;
+      title?: unknown;
+      shortcut?: unknown;
+      body?: unknown;
+      quickPrompt?: unknown;
+      sortOrder?: unknown;
+    };
+  }>("/api/canned-responses", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const b = request.body ?? {};
+    const slug = typeof b.slug === "string" ? b.slug.trim() : "";
+    const category = typeof b.category === "string" ? b.category.trim() : "";
+    const title = typeof b.title === "string" ? b.title.trim() : "";
+    const shortcut = typeof b.shortcut === "string" ? b.shortcut.trim() : "";
+    const text = typeof b.body === "string" ? b.body.trim() : "";
+    const quickPrompt = typeof b.quickPrompt === "string" ? b.quickPrompt.trim() : title;
+    const sortOrder = typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder) ? b.sortOrder : 100;
+
+    if (!slug || !category || !title || !shortcut || !text) {
+      return reply.code(400).send({ error: "Missing required fields" });
+    }
+
+    const item = await upsertCannedResponse(pool, ctx.workspace.id, {
+      slug,
+      category,
+      title,
+      shortcut,
+      body: text,
+      quickPrompt,
+      sortOrder,
+    });
+
+    return reply.code(200).send({ cannedResponse: item });
+  });
+}

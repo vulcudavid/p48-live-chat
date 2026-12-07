@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Demo Partener — Aplicație Management Resurse Cămin</title>
+  <style>
+    body { font-family: Georgia, serif; max-width: 720px; margin: 3rem auto; padding: 0 1.25rem; background: #fffbeb; color: #1c1917; }
+    /* Reguli agresive pe pagina gazdă pentru a demonstra izolarea Shadow DOM a widget-ului */
+    button { background: #dc2626 !important; color: #ffffff !important; border-radius: 0 !important; padding: 0.75rem 1.25rem !important; font-size: 1.1rem !important; }
+    .card { background: #fff; border: 1px solid #fde68a; border-radius: 12px; padding: 1.5rem; margin-top: 1.5rem; }
+  </style>
+</head>
+<body>
+  <h1>Portal Resurse Cămin (Simulare Partener Pilot)</h1>
+  <p>Această pagină simulează site-ul partener (<code>https://app-camin-rehearsal.vercel.app</code>) cu CSS agresiv pe <code>button</code> pentru a demonstra izolarea completă a widget-ului în Shadow DOM.</p>
+  <div class="card">
+    <h2>Raportare rapidă defecțiuni</h2>
+    <p>Folosește butonul de chat din colțul dreapta-jos pentru a deschide widget-ul P48.</p>
+    <button type="button" onclick="alert('Buton al paginii gazdă (neafectat de widget)')">Buton pagină gazdă</button>
+  </div>
+
+  <script src="http://localhost:3000/widget.js" data-workspace-key="camin-pilot"></script>
+</body>
+</html>

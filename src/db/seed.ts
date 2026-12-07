@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { loadConfig } from "../config.js";
 import { createPool } from "./pool.js";
+import { seedPilotWorkspace } from "./seed-workspace.js";
 
 export type UserRole = "admin" | "supervizor" | "agent" | "vizitator";
 
@@ -66,7 +67,10 @@ async function main(): Promise<void> {
   const pool = createPool(config.databaseUrl);
   try {
     const result = await seedUsers(pool);
-    console.log(`Seed complete. Upserted ${result.upserted} role accounts.`);
+    const workspaceResult = await seedPilotWorkspace(pool);
+    console.log(
+      `Seed complete. Upserted ${result.upserted} role accounts, workspace ${workspaceResult.workspaceId}, ${workspaceResult.cannedCount} canned responses.`
+    );
   } finally {
     await pool.end();
   }

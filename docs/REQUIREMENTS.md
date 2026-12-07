@@ -8,10 +8,10 @@ Sursă: [`docs/brief.md`](./brief.md) — **P48 · Live chat de suport cu consol
 
 | ID | requirement | status | code | test | live proof |
 |---|---|---|---|---|---|
-| REQ-M01 | Widget încorporabil printr-un singur tag `<script>`, cu identificare opțională a vizitatorului și istoric per vizitator (cookie / cont) | TODO | — | — | — |
+| REQ-M01 | Widget încorporabil printr-un singur tag `<script>`, cu identificare opțională a vizitatorului și istoric per vizitator (cookie / cont) | IN_PROGRESS | `src/ui/widget-bundle.ts`, `src/routes/widget.ts`, `examples/widget-demo.html` | `tests/conversations.test.ts` | — |
 | REQ-M02 | Widget: indicator „agentul scrie”, confirmare de livrare / citire și suport pentru fișiere | TODO | — | — | — |
-| REQ-M03 | Consola de agenți: conversații active, coada de așteptare, prezență (`online` / `ocupat` / `pauză`) și limita de conversații simultane per agent | TODO | — | — | — |
-| REQ-M04 | Consola de agenți: răspunsuri predefinite cu variabile, note interne și transfer la alt agent sau departament | TODO | — | — | — |
+| REQ-M03 | Consola de agenți: conversații active, coada de așteptare, prezență (`online` / `ocupat` / `pauză`) și limita de conversații simultane per agent | IN_PROGRESS | `src/ui/dashboard-html.ts`, `src/routes/dashboard.ts`, `src/routes/conversations.ts` | `tests/conversations.test.ts` | — |
+| REQ-M04 | Consola de agenți: răspunsuri predefinite cu variabile, note interne și transfer la alt agent sau departament | IN_PROGRESS | `src/db/seed-workspace.ts`, `src/routes/conversations.ts`, `src/ui/dashboard-html.ts` | `tests/conversations.test.ts` | — |
 | REQ-M05 | Rutare pe departament / competență (din pagina de unde scrie vizitatorul sau din întrebarea inițială) și pe încărcare (cel mai puțin ocupat), cu fallback în coadă și timp estimat afișat vizitatorului | TODO | — | — | — |
 | REQ-M06 | Offline: în afara programului sau fără agenți disponibili, conversația devine tichet cu email de confirmare; agentul răspunde din consolă și vizitatorul primește email | TODO | — | — | — |
 | REQ-M07 | Transcrieri & istoric: transcrieri trimise pe email la cerere, evaluarea conversației de către vizitator și căutare în istoric | TODO | — | — | — |
@@ -23,16 +23,16 @@ Sursă: [`docs/brief.md`](./brief.md) — **P48 · Live chat de suport cu consol
 
 | ID | requirement | status | code | test | live proof |
 |---|---|---|---|---|---|
-| REQ-T01 | Transport în timp real (WebSocket) cu reconectare și resincronizare (mesajele trimise offline se livrează o dată, în ordine); test de ordonare cu mesaje sosite dezordonat | TODO | — | — | — |
+| REQ-T01 | Transport în timp real (WebSocket) cu reconectare și resincronizare (mesajele trimise offline se livrează o dată, în ordine); test de ordonare cu mesaje sosite dezordonat | IN_PROGRESS | `src/chat/realtime.ts`, `src/chat/service.ts` | `tests/conversations.test.ts` | — |
 | REQ-T02 | Prezența agenților consistentă (un agent deconectat brusc e scos din rutare după un timeout, iar conversațiile lui sunt redistribuite); test cu timp simulat | TODO | — | — | — |
-| REQ-T03 | Izolare & securitate widget: izolat de pagina gazdă (`iframe` sau `shadow DOM`), sub 50 KB, încărcare CSP-friendly, fără date sensibile stocate în `localStorage` | TODO | — | — | — |
+| REQ-T03 | Izolare & securitate widget: izolat de pagina gazdă (`iframe` sau `shadow DOM`), sub 50 KB, încărcare CSP-friendly, fără date sensibile stocate în `localStorage` | IN_PROGRESS | `src/ui/widget-bundle.ts`, `src/chat/origins.ts`, `src/routes/widget.ts` | `tests/origins.test.ts`, `tests/conversations.test.ts` | — |
 | REQ-T04 | Rutare pură: rutarea este o funcție pură peste starea agenților și a cozii, testată automat | TODO | — | — | — |
 
 ## 3. Reguli Twist
 
 | ID | requirement | status | code | test | live proof |
 |---|---|---|---|---|---|
-| REQ-W01 | Ordonare și deduplicare pe bază de ID de mesaj și secvență per conversație (nu timestamp de client) | TODO | — | — | — |
+| REQ-W01 | Ordonare și deduplicare pe bază de ID de mesaj și secvență per conversație (nu timestamp de client) | IN_PROGRESS | `migrations/002_conversations_and_widget.sql`, `src/chat/service.ts` | `tests/conversations.test.ts` | — |
 | REQ-W02 | Preluarea conversațiilor unui agent deconectat fără pierderea contextului (vizitatorul vede „te-am transferat la...”) | TODO | — | — | — |
 | REQ-W03 | Coada corectă: FIFO cu prioritate pentru revenirile aceluiași vizitator și pentru paginile de checkout | TODO | — | — | — |
 | REQ-W04 | Estimarea timpului de așteptare învățată din istoricul real | TODO | — | — | — |

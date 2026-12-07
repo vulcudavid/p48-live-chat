@@ -45,6 +45,81 @@ Indecși:
 - `agent@p48.local` (`agent`) ← `SEED_AGENT_PASSWORD`
 - `vizitator@p48.local` (`vizitator`) ← `SEED_VISITOR_PASSWORD`
 
+### PostgreSQL 16 (`migrations/002_conversations_and_widget.sql`)
+
+#### `workspaces`
+| Coloană | Tip | Constrângeri |
+|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` |
+| `slug` | `TEXT` | `NOT NULL UNIQUE` |
+| `name` | `TEXT` | `NOT NULL` |
+| `public_key` | `TEXT` | `NOT NULL UNIQUE` |
+| `allowed_origins` | `TEXT[]` | `NOT NULL DEFAULT '{}'` |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+
+#### `workspace_members`
+| Coloană | Tip | Constrângeri |
+|---|---|---|
+| `workspace_id` | `UUID` | `NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE` |
+| `user_id` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE CASCADE` |
+| `role` | `TEXT` | `NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'supervizor', 'agent'))` |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+
+Cheie primară compusă: `PRIMARY KEY (workspace_id, user_id)`.
+
+#### `conversations`
+| Coloană | Tip | Constrângeri |
+|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` |
+| `workspace_id` | `UUID` | `NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE` |
+| `visitor_token_hash` | `TEXT` | `NOT NULL` |
+| `visitor_label` | `TEXT` | `NOT NULL DEFAULT 'Vizitator'` |
+| `category` | `TEXT` | nullable |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved'))` |
+| `priority` | `TEXT` | `NOT NULL DEFAULT 'normală' CHECK (priority IN ('urgentă', 'normală', 'scăzută'))` |
+| `assigned_agent_id` | `UUID` | `REFERENCES users(id) ON DELETE SET NULL` |
+| `page_url` | `TEXT` | nullable |
+| `last_seq` | `BIGINT` | `NOT NULL DEFAULT 0` |
+| `unread_agent_count` | `INTEGER` | `NOT NULL DEFAULT 0` |
+| `last_message_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+| `last_message_preview` | `TEXT` | `NOT NULL DEFAULT ''` |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+| `resolved_at` | `TIMESTAMPTZ` | nullable |
+
+#### `messages`
+| Coloană | Tip | Constrângeri |
+|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` |
+| `conversation_id` | `UUID` | `NOT NULL REFERENCES conversations(id) ON DELETE CASCADE` |
+| `seq` | `BIGINT` | `NOT NULL` |
+| `client_msg_id` | `TEXT` | `NOT NULL` |
+| `sender_type` | `TEXT` | `NOT NULL CHECK (sender_type IN ('visitor', 'agent', 'system'))` |
+| `sender_user_id` | `UUID` | `REFERENCES users(id) ON DELETE SET NULL` |
+| `sender_name` | `TEXT` | `NOT NULL` |
+| `body` | `TEXT` | `NOT NULL` |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+
+Constrângeri unice: `UNIQUE (conversation_id, seq)`, `UNIQUE (conversation_id, client_msg_id)`.
+
+#### `canned_responses`
+| Coloană | Tip | Constrângeri |
+|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` |
+| `workspace_id` | `UUID` | `NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE` |
+| `slug` | `TEXT` | `NOT NULL` |
+| `category` | `TEXT` | `NOT NULL` |
+| `title` | `TEXT` | `NOT NULL` |
+| `shortcut` | `TEXT` | `NOT NULL` |
+| `body` | `TEXT` | `NOT NULL` |
+| `quick_prompt` | `TEXT` | `NOT NULL` |
+| `sort_order` | `INTEGER` | `NOT NULL DEFAULT 0` |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
+
+Constrângere unică: `UNIQUE (workspace_id, slug)`.
+
 ---
 
 ## 2. Rute API (HTTP/REST)
@@ -100,11 +175,44 @@ Necesită cookie `p48_session` valid și neexpirat.
   ```
 - `401 Unauthorized`: `{ "error": "Unauthorized" }`.
 
+### Widget Public & API (`Origin` allowlist per workspace)
+
+- `GET /widget.js` (public): livrează bundle-ul JS Shadow DOM (`Content-Type: application/javascript; charset=utf-8`, `Cross-Origin-Resource-Policy: cross-origin`, dimensiune `< 50 KB`).
+- `OPTIONS /api/widget/*`: preflight CORS validat prin `workspaceKey` + `Origin` (`204 No Content` dacă e permis, `403` fără headere CORS dacă e respins).
+- `GET /api/widget/bootstrap?workspaceKey=<key>`: returnează configurarea publică a workspace-ului și lista de `cannedResponses` (întrebări frecvente / categorii rapide).
+- `POST /api/widget/conversations?workspaceKey=<key>`: creează sau reia conversația deschisă a vizitatorului (`visitorToken`, `category`, `pageUrl`, `initialMessage`, `clientMsgId`) și returnează `{ visitorToken, conversation, messages, created }`.
+- `GET /api/widget/conversations/:id/messages?workspaceKey=<key>&afterSeq=<n>`: necesită `X-Visitor-Token` sau query `visitorToken`; returnează `{ conversation, messages }`.
+- `POST /api/widget/conversations/:id/messages?workspaceKey=<key>`: necesită `X-Visitor-Token` sau `visitorToken` în body; persistă mesajul (`body`, `clientMsgId`) și notifică în timp real agenții (`201` nou / `200` deduplicat).
+
+### Dashboard & API Agenți (protejate: `p48_session` + rol `admin | supervizor | agent`)
+
+- `GET /` și `GET /dashboard`: redirect `302` la `/login` dacă utilizatorul nu este autentificat sau are rol `vizitator`; altfel livrează consola HTML/JS de agenți.
+- `GET /api/conversations?status=open|resolved|all&priority=urgentă|normală|scăzută|all`: listează conversațiile workspace-ului ordonate după status, prioritate și activitate.
+- `GET /api/conversations/:id?afterSeq=<n>&markRead=true|false`: returnează conversația și mesajele; implicit resetează `unread_agent_count`.
+- `POST /api/conversations/:id/messages`: trimite răspuns ca agent (`body`, `clientMsgId`), actualizează `unread_agent_count = 0` și transmite prin WS către vizitator și ceilalți agenți.
+- `PATCH /api/conversations/:id`: actualizează `priority` (`urgentă` | `normală` | `scăzută`), `status` (`open` | `resolved`), `assignToMe`, `markRead`.
+- `GET /api/canned-responses`: listează răspunsurile rapide ale workspace-ului.
+- `POST /api/canned-responses`: creează sau actualizează un răspuns rapid (`slug`, `category`, `title`, `shortcut`, `body`, `quickPrompt`, `sortOrder`).
+
 ---
 
 ## 3. Evenimente WebSocket (WS)
 
-Pasul A pregătește stack-ul (`ws` instalat și compatibil cu sesiunea cookie `p48_session`). Evenimentele WS (`chat:send`, `chat:ack`, `chat:sync`, `presence:heartbeat`, `typing`, etc.) vor fi definite complet în contractul modulului de chat în timp real (`REQ-T01`, `REQ-T02`, `REQ-W01`).
+Endpoint: `GET /ws` (upgrade HTTP nativ prin `ws`).
+
+- **Autentificare agent**: `?role=agent` + cookie `p48_session` valid (`admin` | `supervizor` | `agent`).
+- **Autentificare vizitator**: `?role=visitor&workspaceKey=<key>&visitorToken=<token>&conversationId=<uuid>` + header `Origin` validat față de `workspaces.allowed_origins` (`403` la refuz).
+
+Format cadre JSON `{ "type": string, "payload": object }`:
+- `connected`: confirmare conexiune (`role`, `workspaceId`, `conversationId` / `user`).
+- `ping` / `pong`: keepalive.
+- `chat:send`: trimitere mesaj (`conversationId`, `body`, `clientMsgId`).
+- `message:ack`: confirmare persistență către expeditor (`conversationId`, `clientMsgId`, `message`, `deduplicated`).
+- `message:new`: difuzare mesaj nou către vizitatorul conversației și agenții din workspace (`conversation`, `message`).
+- `chat:sync`: cerere (`conversationId`, `afterSeq`) și răspuns cu mesajele lipsă după reconectare (`conversationId`, `messages`).
+- `conversation:created`: notificare către agenți la o conversație nouă.
+- `conversation:updated`: notificare către agenți și vizitator la schimbare prioritate/status/citire.
+- `error`: eroare de validare sau autorizare (`{ message }`).
 
 ---
 
