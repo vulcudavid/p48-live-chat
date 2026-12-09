@@ -2,6 +2,11 @@
 
 Acest document descrie modelele de date, rutele HTTP/REST, evenimentele WebSocket (WS) și contractele de securitate pentru **P48 · Live chat de suport cu consolă de agenți**.
 
+Exemple concrete de request/response JSON sunt documentate în [`docs/API.md`](../API.md):
+- `C-001`: Rute publice Widget (`/api/widget/bootstrap`, `/api/widget/conversations`, `/api/widget/conversations/:id/messages`) — [`docs/API.md#1-rute-publice-widget-apiwidget`](../API.md)
+- `C-002`: Rute Dashboard & Coordonare (`/api/conversations`, `/claim`, `/transfer`, `/messages` cu `internal_note`) — [`docs/API.md#2-rute-dashboard--coordonare-agenți-apiconversations-apiagents`](../API.md)
+- `C-003`: Prezență & Capacitate Agenți (`/api/agents`, `/api/agents/me/presence`) — [`docs/API.md#c-003-get-apiagents--patch-apiagentsmepresence`](../API.md)
+
 ---
 
 ## 1. Modele de Date
