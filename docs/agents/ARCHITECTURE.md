@@ -12,13 +12,13 @@
 |---|---|
 | `src/config.ts` | Validare strictă a variabilelor de mediu la pornire (`SESSION_SECRET`, `DATABASE_URL`, `PORT`), fără fallback-uri hardcodate |
 | `src/db/pool.ts` | Factory pentru `pg.Pool` cu suport opțional `DATABASE_SSL=true` |
-| `src/db/migrate.ts`, `migrations/001_init.sql`, `migrations/002_conversations_and_widget.sql` | Runner tranzacțional de migrări SQL cu advisory lock (`pg_advisory_lock`) și schema completă (auth + conversații + widget + canned responses) |
+| `src/db/migrate.ts`, `migrations/001_init.sql`, `migrations/002_conversations_and_widget.sql`, `migrations/003_agent_presence_and_notes.sql` | Runner tranzacțional de migrări SQL cu advisory lock (`pg_advisory_lock`) și schema completă (auth + conversații + widget + canned responses + prezență agenți + `internal_note`) |
 | `src/db/seed.ts`, `src/db/seed-workspace.ts` | Seed idempotent pentru cele 4 roluri (`admin`, `supervizor`, `agent`, `vizitator`), workspace-ul `camin-pilot`, `agent2@camin.local` și cele 3 răspunsuri rapide |
 | `src/chat/origins.ts` | Validare strictă a originilor permise (`https://app-camin-rehearsal.vercel.app`, `localhost:*`) și headere CORS pentru widget |
-| `src/chat/service.ts` | Serviciu conversații persistente, `seq` monotonic per conversație, deduplicare `client_msg_id`, prioritizare (`urgentă`/`normală`/`scăzută`) și `canned_responses` |
-| `src/chat/realtime.ts` | Hub WebSocket nativ (`/ws`) cu autentificare cookie (agenți) și token+Origin (vizitatori), `chat:send`, `chat:sync`, broadcast |
-| `src/ui/widget-bundle.ts`, `src/routes/widget.ts` | Bundle JS `<50 KB` cu Shadow DOM (`GET /widget.js`), persistare în `localStorage` și API widget (`/api/widget/*`) |
-| `src/ui/dashboard-html.ts`, `src/routes/dashboard.ts`, `src/routes/conversations.ts` | Consola de agenți (`GET /dashboard`) cu filtrare status/prioritate, răspunsuri rapide 1-click și API `/api/conversations` |
+| `src/chat/service.ts` | Serviciu conversații persistente, `seq` monotonic per conversație, deduplicare `client_msg_id`, prezență agenți (`online`/`ocupat`/`pauză`), claim exclusiv cu limită simultană, transfer, `internal_note` și `canned_responses` cu variabile |
+| `src/chat/realtime.ts` | Hub WebSocket nativ (`/ws`) cu autentificare cookie (agenți) și token+Origin (vizitatori), `chat:send`, `chat:sync`, `presence:updated`, filtrare `internal_note` față de vizitatori |
+| `src/ui/widget-bundle.ts`, `src/routes/widget.ts` | Bundle JS `<50 KB` cu Shadow DOM (`GET /widget.js`), persistare în `localStorage` și API widget (`/api/widget/*`, fără `internal_note`) |
+| `src/ui/dashboard-html.ts`, `src/routes/dashboard.ts`, `src/routes/conversations.ts` | Consola de agenți (`GET /dashboard`) cu prezență, claim, transfer, note interne, răspunsuri rapide cu variabile (`{{agent_name}}`, `{{category}}`) și API `/api/conversations`, `/api/agents` |
 | `examples/widget-demo.html` | Pagină HTML externă de test local pentru widget-ul Shadow DOM |
 | `src/auth/password.ts` | Hashing parole cu `crypto.scrypt` + salt aleatoriu și verificare `timingSafeEqual` |
 | `src/auth/session.ts` | Sesiuni server-side în PostgreSQL cu token opac hash-uit `HMAC-SHA256(SESSION_SECRET, token)` |
@@ -42,3 +42,4 @@
 | `tests/worker.test.ts` | Curățare sesiuni expirate și oprire grațioasă worker |
 | `tests/origins.test.ts` | Validare allowlist origini (`https://app-camin-rehearsal.vercel.app`, `localhost:*`, respingere spoofing) |
 | `tests/conversations.test.ts` | Flux complet Modul 1 + Widget MVP: seed pilot, `/widget.js` <50 KB, CORS/Origin allowlist, conversații offline, deduplicare, multi-agent, WS live & `chat:sync` |
+| `tests/agent-coordination.test.ts` | Teste PostgreSQL pentru prezență agenți, limită `max_concurrent_chats`, claim exclusiv, blocare răspuns coleg, transfer, izolare `internal_note` și variabile `canned_responses` |

@@ -4,9 +4,17 @@ Acest fișier oferă o hartă rapidă a proiectului **P48 · Live chat de suport
 
 ---
 
-## 1. Obiectiv & Domeniu
+## 1. Obiectiv, Domeniu & Reguli Pilot (Cămin)
 - **Proiect**: P48 · Live chat de suport cu consolă de agenți.
-- **Scop**: _În curs de definire prin `brainstorming` și `writing-plans`._
+- **Partener pilot**: Aplicație web de management resurse cămin studențesc (`https://app-camin-rehearsal.vercel.app`), pilot minim 10 zile pornit pe `2026-12-09` cu 2 agenți reali (`agent@p48.local`, `agent2@camin.local`).
+- **Vocabular & Categorii**:
+  - **Categorii sesizări**: `Echipamente de rezervat` (mașini de spălat/uscat), `Consumabile` (becuri arse, detergent), `Obiecte generale` (uși, geamuri, toalete).
+  - **Priorități**: `urgentă`, `normală`, `scăzută`.
+  - **Prezență agenți**: `online`, `ocupat`, `pauză` (cu limită configurabilă `max_concurrent_chats`, implicit `3`).
+- **Reguli de coordonare și confidențialitate**:
+  - Preluare exclusivă (`claim`): un al doilea agent nu poate trimite răspuns public peste o conversație preluată fără transfer explicit.
+  - Note interne (`internal_note`): vizibile exclusiv în consola agenților, niciodată expuse pe `/api/widget/*` sau prin `/ws` către vizitatori.
+  - Anonimizare pilot (`PILOT.md`): fără nume reale, camere exacte, email-uri, telefoane sau date personale.
 
 ---
 
