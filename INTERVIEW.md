@@ -3,9 +3,14 @@
 ## 1. Context partener pilot
 - **Proiect partener:** Aplicație web live pentru administrarea resurselor unui cămin studențesc (notificări defecțiuni, status echipamente, planificări).
 - **URL aplicație live:** https://app-camin-rehearsal.vercel.app
-- **Persoană intervievată:** Coleg / Administrator aplicație cămin.
+- **Persoană intervievată:** Coleg / Administrator aplicație cămin (rol: administrator aplicație cămin).
 - **Data interviului:** 2026-12-07
-- **Configurație pilot (minim 10 zile):** 2 agenți reali (autorul proiectului P48 + administratorul aplicației).
+- **Configurație pilot (minim 10 zile):** 2 agenți reali (`agent@p48.local` — autorul proiectului P48 + `agent2@camin.local` — administratorul aplicației).
+- **Acord explicit pilot:** Administratorul aplicației (`https://app-camin-rehearsal.vercel.app`) a confirmat acordul explicit pentru integrarea widget-ului și rularea pilotului live de minim 10 zile (Pasul C — deadline 10 dec 2026).
+
+## 4. Dovezi interviu
+- [Dovadă interviu 1 (2026-12-09)](./docs/evidence/interview-proof-1.png)
+- [Dovadă interviu 2 (2026-12-09)](./docs/evidence/interview-proof-2.png)
 
 ## 2. Rezultatele interviului
 - **Tipuri principale de sesizări:**
