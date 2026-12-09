@@ -3,7 +3,19 @@ import type { Pool, PoolClient } from "pg";
 
 export type ConversationStatus = "open" | "resolved";
 export type ConversationPriority = "urgentă" | "normală" | "scăzută";
-export type SenderType = "visitor" | "agent" | "system";
+export type SenderType = "visitor" | "agent" | "system" | "internal_note";
+export type AgentPresenceStatus = "online" | "ocupat" | "pauză";
+
+export interface AgentMemberRecord {
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+  presenceStatus: AgentPresenceStatus;
+  maxConcurrentChats: number;
+  activeConversationsCount: number;
+  presenceUpdatedAt: string;
+}
 
 export interface WorkspaceRecord {
   id: string;
@@ -21,6 +33,7 @@ export interface ConversationRecord {
   status: ConversationStatus;
   priority: ConversationPriority;
   assignedAgentId: string | null;
+  assignedAgentName: string | null;
   pageUrl: string | null;
   lastSeq: number;
   unreadAgentCount: number;
@@ -71,6 +84,7 @@ interface ConversationRow {
   status: ConversationStatus;
   priority: ConversationPriority;
   assigned_agent_id: string | null;
+  assigned_agent_name?: string | null;
   page_url: string | null;
   last_seq: string | number;
   unread_agent_count: number;
@@ -128,6 +142,7 @@ function mapConversation(row: ConversationRow): ConversationRecord {
     status: row.status,
     priority: row.priority,
     assignedAgentId: row.assigned_agent_id,
+    assignedAgentName: row.assigned_agent_name ?? null,
     pageUrl: row.page_url,
     lastSeq: Number(row.last_seq),
     unreadAgentCount: row.unread_agent_count,
@@ -193,6 +208,31 @@ export function normalizeStatus(raw: unknown): ConversationStatus | null {
     return normalized;
   }
   return null;
+}
+
+export function normalizePresenceStatus(raw: unknown): AgentPresenceStatus | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "online" || normalized === "ocupat") {
+    return normalized;
+  }
+  if (normalized === "pauză" || normalized === "pauza") {
+    return "pauză";
+  }
+  return null;
+}
+
+export function renderCannedTemplate(
+  template: string,
+  vars: { agentName?: string | null; category?: string | null }
+): string {
+  const agentName = vars.agentName?.trim() || "Agent";
+  const category = vars.category?.trim() || "General";
+  return template
+    .replace(/\{\{\s*agent_name\s*\}\}/g, agentName)
+    .replace(/\{\{\s*category\s*\}\}/g, category);
 }
 
 export function hashVisitorToken(rawToken: string, secret: string): string {
@@ -388,6 +428,15 @@ async function insertMessageTx(
        RETURNING ${CONVERSATION_COLUMNS}`,
       [params.conversationId, preview, params.senderUserId ?? null]
     );
+  } else if (params.senderType === "internal_note") {
+    convRes = await client.query<ConversationRow>(
+      `UPDATE conversations
+       SET last_seq = last_seq + 1,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING ${CONVERSATION_COLUMNS}`,
+      [params.conversationId]
+    );
   } else {
     convRes = await client.query<ConversationRow>(
       `UPDATE conversations
@@ -496,7 +545,7 @@ export async function createOrResumeVisitorConversation(
         const messagesRes = await client.query<MessageRow>(
           `SELECT ${MESSAGE_COLUMNS}
            FROM messages
-           WHERE conversation_id = $1
+           WHERE conversation_id = $1 AND sender_type <> 'internal_note'
            ORDER BY seq ASC`,
           [existingConv.id]
         );
@@ -579,9 +628,13 @@ export async function getConversationForAgent(
   workspaceId: string
 ): Promise<ConversationRecord | null> {
   const { rows } = await pool.query<ConversationRow>(
-    `SELECT ${CONVERSATION_COLUMNS}
-     FROM conversations
-     WHERE id = $1 AND workspace_id = $2
+    `SELECT c.id, c.workspace_id, c.visitor_label, c.category, c.status, c.priority,
+            c.assigned_agent_id, u.name AS assigned_agent_name, c.page_url, c.last_seq,
+            c.unread_agent_count, c.last_message_at, c.last_message_preview,
+            c.created_at, c.updated_at, c.resolved_at
+     FROM conversations c
+     LEFT JOIN users u ON u.id = c.assigned_agent_id
+     WHERE c.id = $1 AND c.workspace_id = $2
      LIMIT 1`,
     [conversationId, workspaceId]
   );
@@ -593,26 +646,30 @@ export async function listConversations(
   workspaceId: string,
   filters: { status?: ConversationStatus; priority?: ConversationPriority } = {}
 ): Promise<ConversationRecord[]> {
-  const conditions = ["workspace_id = $1"];
+  const conditions = ["c.workspace_id = $1"];
   const values: unknown[] = [workspaceId];
 
   if (filters.status) {
     values.push(filters.status);
-    conditions.push(`status = $${values.length}`);
+    conditions.push(`c.status = $${values.length}`);
   }
   if (filters.priority) {
     values.push(filters.priority);
-    conditions.push(`priority = $${values.length}`);
+    conditions.push(`c.priority = $${values.length}`);
   }
 
   const { rows } = await pool.query<ConversationRow>(
-    `SELECT ${CONVERSATION_COLUMNS}
-     FROM conversations
+    `SELECT c.id, c.workspace_id, c.visitor_label, c.category, c.status, c.priority,
+            c.assigned_agent_id, u.name AS assigned_agent_name, c.page_url, c.last_seq,
+            c.unread_agent_count, c.last_message_at, c.last_message_preview,
+            c.created_at, c.updated_at, c.resolved_at
+     FROM conversations c
+     LEFT JOIN users u ON u.id = c.assigned_agent_id
      WHERE ${conditions.join(" AND ")}
      ORDER BY
-       CASE status WHEN 'open' THEN 0 ELSE 1 END ASC,
-       CASE priority WHEN 'urgentă' THEN 1 WHEN 'normală' THEN 2 ELSE 3 END ASC,
-       last_message_at DESC`,
+       CASE c.status WHEN 'open' THEN 0 ELSE 1 END ASC,
+       CASE c.priority WHEN 'urgentă' THEN 1 WHEN 'normală' THEN 2 ELSE 3 END ASC,
+       c.last_message_at DESC`,
     values
   );
 
@@ -622,12 +679,14 @@ export async function listConversations(
 export async function listMessages(
   pool: Pool,
   conversationId: string,
-  afterSeq: number = 0
+  afterSeq: number = 0,
+  options: { includeInternal?: boolean } = {}
 ): Promise<MessageRecord[]> {
+  const internalFilter = options.includeInternal ? "" : " AND sender_type <> 'internal_note'";
   const { rows } = await pool.query<MessageRow>(
     `SELECT ${MESSAGE_COLUMNS}
      FROM messages
-     WHERE conversation_id = $1 AND seq > $2
+     WHERE conversation_id = $1 AND seq > $2${internalFilter}
      ORDER BY seq ASC`,
     [conversationId, afterSeq]
   );
@@ -682,4 +741,304 @@ export async function markConversationRead(
   workspaceId: string
 ): Promise<ConversationRecord | null> {
   return updateConversation(pool, conversationId, workspaceId, { markRead: true });
+}
+
+interface AgentMemberRow {
+  user_id: string;
+  name: string;
+  email: string;
+  role: string;
+  presence_status: AgentPresenceStatus;
+  max_concurrent_chats: number;
+  active_conversations_count: number;
+  presence_updated_at: Date | string;
+}
+
+function mapAgentMember(row: AgentMemberRow): AgentMemberRecord {
+  return {
+    userId: row.user_id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    presenceStatus: row.presence_status,
+    maxConcurrentChats: Number(row.max_concurrent_chats),
+    activeConversationsCount: Number(row.active_conversations_count),
+    presenceUpdatedAt: toIso(row.presence_updated_at),
+  };
+}
+
+export async function listWorkspaceAgents(
+  pool: Pool,
+  workspaceId: string
+): Promise<AgentMemberRecord[]> {
+  const { rows } = await pool.query<AgentMemberRow>(
+    `SELECT wm.user_id, u.name, u.email, wm.role,
+            wm.presence_status, wm.max_concurrent_chats, wm.presence_updated_at,
+            (
+              SELECT COUNT(*)::int
+              FROM conversations c
+              WHERE c.workspace_id = wm.workspace_id
+                AND c.assigned_agent_id = wm.user_id
+                AND c.status = 'open'
+            ) AS active_conversations_count
+     FROM workspace_members wm
+     JOIN users u ON u.id = wm.user_id
+     WHERE wm.workspace_id = $1 AND u.is_active = TRUE
+     ORDER BY u.name ASC`,
+    [workspaceId]
+  );
+  return rows.map(mapAgentMember);
+}
+
+export async function updateAgentPresence(
+  pool: Pool,
+  workspaceId: string,
+  userId: string,
+  input: { presenceStatus: AgentPresenceStatus; maxConcurrentChats?: number }
+): Promise<AgentMemberRecord | null> {
+  const sets = ["presence_status = $3", "presence_updated_at = NOW()"];
+  const values: unknown[] = [workspaceId, userId, input.presenceStatus];
+
+  if (input.maxConcurrentChats !== undefined) {
+    values.push(input.maxConcurrentChats);
+    sets.push(`max_concurrent_chats = $${values.length}`);
+  }
+
+  const { rows } = await pool.query<{ user_id: string }>(
+    `UPDATE workspace_members
+     SET ${sets.join(", ")}
+     WHERE workspace_id = $1 AND user_id = $2
+     RETURNING user_id`,
+    values
+  );
+
+  if (!rows[0]) {
+    return null;
+  }
+
+  const agents = await listWorkspaceAgents(pool, workspaceId);
+  return agents.find((a) => a.userId === userId) ?? null;
+}
+
+export async function claimConversation(
+  pool: Pool,
+  params: {
+    conversationId: string;
+    workspaceId: string;
+    agentId: string;
+    agentName: string;
+  }
+): Promise<
+  | { ok: true; conversation: ConversationRecord }
+  | { ok: false; code: 404 | 409; error: string }
+> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const convRes = await client.query<ConversationRow>(
+      `SELECT ${CONVERSATION_COLUMNS}
+       FROM conversations
+       WHERE id = $1 AND workspace_id = $2
+       FOR UPDATE`,
+      [params.conversationId, params.workspaceId]
+    );
+    const existing = convRes.rows[0];
+    if (!existing) {
+      await client.query("ROLLBACK");
+      return { ok: false, code: 404, error: "Conversation not found" };
+    }
+
+    if (existing.assigned_agent_id === params.agentId) {
+      await client.query("COMMIT");
+      return {
+        ok: true,
+        conversation: { ...mapConversation(existing), assignedAgentName: params.agentName },
+      };
+    }
+
+    if (existing.assigned_agent_id && existing.assigned_agent_id !== params.agentId) {
+      await client.query("ROLLBACK");
+      return {
+        ok: false,
+        code: 409,
+        error: "Conversația este deja preluată de alt agent",
+      };
+    }
+
+    const limitRes = await client.query<{ max_concurrent_chats: number }>(
+      `SELECT max_concurrent_chats
+       FROM workspace_members
+       WHERE workspace_id = $1 AND user_id = $2
+       LIMIT 1`,
+      [params.workspaceId, params.agentId]
+    );
+    const maxConcurrent = Number(limitRes.rows[0]?.max_concurrent_chats ?? 3);
+
+    const activeRes = await client.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+       FROM conversations
+       WHERE workspace_id = $1 AND assigned_agent_id = $2 AND status = 'open'`,
+      [params.workspaceId, params.agentId]
+    );
+    const activeCount = Number(activeRes.rows[0]?.cnt ?? 0);
+
+    if (activeCount >= maxConcurrent) {
+      await client.query("ROLLBACK");
+      return {
+        ok: false,
+        code: 409,
+        error: `Ai atins limita de conversații active simultane (${maxConcurrent})`,
+      };
+    }
+
+    const updatedRes = await client.query<ConversationRow>(
+      `UPDATE conversations
+       SET assigned_agent_id = $3,
+           unread_agent_count = 0,
+           updated_at = NOW()
+       WHERE id = $1 AND workspace_id = $2
+       RETURNING ${CONVERSATION_COLUMNS}`,
+      [params.conversationId, params.workspaceId, params.agentId]
+    );
+
+    await client.query("COMMIT");
+    return {
+      ok: true,
+      conversation: {
+        ...mapConversation(updatedRes.rows[0]!),
+        assignedAgentName: params.agentName,
+      },
+    };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function transferConversation(
+  pool: Pool,
+  params: {
+    conversationId: string;
+    workspaceId: string;
+    fromAgentName: string;
+    targetAgentId?: string | null;
+    category?: string | null;
+  }
+): Promise<
+  | { ok: true; conversation: ConversationRecord; systemMessage: MessageRecord }
+  | { ok: false; code: 400 | 404 | 409; error: string }
+> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const convRes = await client.query<ConversationRow>(
+      `SELECT ${CONVERSATION_COLUMNS}
+       FROM conversations
+       WHERE id = $1 AND workspace_id = $2
+       FOR UPDATE`,
+      [params.conversationId, params.workspaceId]
+    );
+    const existing = convRes.rows[0];
+    if (!existing) {
+      await client.query("ROLLBACK");
+      return { ok: false, code: 404, error: "Conversation not found" };
+    }
+
+    let targetAgentName: string | null = null;
+    if (params.targetAgentId) {
+      const targetRes = await client.query<{ name: string; max_concurrent_chats: number }>(
+        `SELECT u.name, wm.max_concurrent_chats
+         FROM workspace_members wm
+         JOIN users u ON u.id = wm.user_id
+         WHERE wm.workspace_id = $1 AND wm.user_id = $2 AND u.is_active = TRUE
+         LIMIT 1`,
+        [params.workspaceId, params.targetAgentId]
+      );
+      const target = targetRes.rows[0];
+      if (!target) {
+        await client.query("ROLLBACK");
+        return { ok: false, code: 404, error: "Agentul țintă nu a fost găsit" };
+      }
+      targetAgentName = target.name;
+
+      if (existing.assigned_agent_id !== params.targetAgentId) {
+        const activeRes = await client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM conversations
+           WHERE workspace_id = $1 AND assigned_agent_id = $2 AND status = 'open'`,
+          [params.workspaceId, params.targetAgentId]
+        );
+        if (Number(activeRes.rows[0]?.cnt ?? 0) >= Number(target.max_concurrent_chats)) {
+          await client.query("ROLLBACK");
+          return {
+            ok: false,
+            code: 409,
+            error: "Agentul țintă a atins limita de conversații active simultane",
+          };
+        }
+      }
+    }
+
+    const sets = ["updated_at = NOW()"];
+    const values: unknown[] = [params.conversationId, params.workspaceId];
+
+    if (params.targetAgentId !== undefined) {
+      values.push(params.targetAgentId || null);
+      sets.push(`assigned_agent_id = $${values.length}`);
+    }
+    if (params.category !== undefined) {
+      const cleanCat = params.category ? params.category.trim() : null;
+      values.push(cleanCat);
+      sets.push(`category = $${values.length}`);
+    }
+
+    await client.query(
+      `UPDATE conversations
+       SET ${sets.join(", ")}
+       WHERE id = $1 AND workspace_id = $2`,
+      values
+    );
+
+    const parts: string[] = [];
+    if (targetAgentName) {
+      parts.push(`către ${targetAgentName}`);
+    } else if (params.targetAgentId === null) {
+      parts.push("înapoi în coada comună");
+    }
+    if (params.category?.trim()) {
+      parts.push(`categoria "${params.category.trim()}"`);
+    }
+    const summaryText =
+      parts.length > 0
+        ? `Conversația a fost transferată ${parts.join(", ")} de ${params.fromAgentName}.`
+        : `Conversația a fost transferată de ${params.fromAgentName}.`;
+
+    const msgResult = await insertMessageTx(client, {
+      conversationId: params.conversationId,
+      senderType: "system",
+      senderName: "Sistem",
+      body: summaryText,
+      clientMsgId: `transfer-${randomUUID()}`,
+    });
+
+    await client.query("COMMIT");
+    return {
+      ok: true,
+      conversation: {
+        ...msgResult.conversation,
+        assignedAgentName:
+          params.targetAgentId !== undefined ? targetAgentName : null,
+      },
+      systemMessage: msgResult.message,
+    };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }

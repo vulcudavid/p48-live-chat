@@ -56,7 +56,17 @@ export function renderDashboardHtml(user: AuthUser): string {
     .msg { max-width: 72%; padding: 0.65rem 0.85rem; border-radius: 12px; font-size: 0.9rem; line-height: 1.4; }
     .msg.visitor { align-self: flex-start; background: #fff; border: 1px solid #e2e8f0; }
     .msg.agent { align-self: flex-end; background: #0f172a; color: #fff; }
+    .msg.internal_note { align-self: flex-end; background: #fef3c7; color: #92400e; border: 1px dashed #f59e0b; }
+    .msg.system { align-self: center; background: #e2e8f0; color: #334155; font-size: 0.8rem; max-width: 85%; text-align: center; }
     .msg-meta { font-size: 0.72rem; opacity: 0.72; margin-top: 0.3rem; }
+    .presence-group { display: flex; align-items: center; gap: 0.3rem; background: #1e293b; padding: 0.2rem; border-radius: 8px; }
+    .presence-btn { background: transparent; color: #cbd5e1; border: 0; border-radius: 6px; padding: 0.25rem 0.55rem; font-size: 0.75rem; cursor: pointer; }
+    .presence-btn.active { background: #22c55e; color: #0f172a; font-weight: 700; }
+    .presence-btn.active[data-status="ocupat"] { background: #f59e0b; color: #0f172a; }
+    .presence-btn.active[data-status="pauză"] { background: #94a3b8; color: #0f172a; }
+    .owner-pill { font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.45rem; border-radius: 999px; background: #ede9fe; color: #5b21b6; }
+    .claim-warning { background: #fef2f2; color: #991b1b; border-top: 1px solid #fecaca; padding: 0.5rem 0.9rem; font-size: 0.82rem; }
+    .note-toggle { display: flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: #475569; white-space: nowrap; cursor: pointer; }
     .canned-bar { background: #fff; border-top: 1px solid #e2e8f0; padding: 0.5rem 0.9rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
     .canned-chip { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 0.3rem 0.7rem; font-size: 0.78rem; cursor: pointer; }
     .canned-chip:hover { background: #e2e8f0; }
@@ -72,6 +82,12 @@ export function renderDashboardHtml(user: AuthUser): string {
       <span id="ws-status" class="ws-pill">Conectare WS...</span>
     </div>
     <div class="user-bar">
+      <div class="presence-group" role="group" aria-label="Status prezență">
+        <button type="button" class="presence-btn active" data-status="online">online</button>
+        <button type="button" class="presence-btn" data-status="ocupat">ocupat</button>
+        <button type="button" class="presence-btn" data-status="pauză">pauză</button>
+      </div>
+      <span id="agent-load" class="ws-pill">0/3</span>
       <span>${safeName} (${safeRole})</span>
       <button id="logout-btn" class="btn-ghost" type="button">Deconectare</button>
     </div>
@@ -101,9 +117,14 @@ export function renderDashboardHtml(user: AuthUser): string {
   </div>
 
   <script>
+    const currentUser = {
+      id: ${JSON.stringify(user.id)},
+      name: ${JSON.stringify(user.name)}
+    };
     const state = {
       conversations: [],
       cannedResponses: [],
+      agents: [],
       selectedId: null,
       messages: [],
       ws: null
@@ -130,6 +151,23 @@ export function renderDashboardHtml(user: AuthUser): string {
       state.cannedResponses = data.cannedResponses || [];
     }
 
+    async function loadAgents() {
+      const res = await fetch("/api/agents");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.agents = data.agents || [];
+      const me = state.agents.find((a) => a.userId === currentUser.id);
+      if (me) {
+        document.querySelectorAll(".presence-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-status") === me.presenceStatus);
+        });
+        const loadEl = document.getElementById("agent-load");
+        if (loadEl) {
+          loadEl.textContent = me.activeConversationsCount + "/" + me.maxConcurrentChats;
+        }
+      }
+    }
+
     async function loadConversations() {
       const status = statusFilterEl.value;
       const priority = priorityFilterEl.value;
@@ -149,11 +187,14 @@ export function renderDashboardHtml(user: AuthUser): string {
         const active = c.id === state.selectedId ? " active" : "";
         const unread = c.unreadAgentCount > 0 ? "<span class='unread'>" + c.unreadAgentCount + "</span>" : "";
         const resolved = c.status === "resolved" ? "<span class='pill s-resolved'>rezolvat</span>" : "";
+        const owner = c.assignedAgentName
+          ? "<span class='owner-pill'>" + esc(c.assignedAgentName) + "</span>"
+          : "<span class='pill p-scăzută'>nepreluată</span>";
         return (
           "<div class='conv-item" + active + "' data-id='" + esc(c.id) + "'>" +
           "  <div class='conv-top'>" +
           "    <span class='conv-title'>" + esc(c.visitorLabel) + (c.category ? " · " + esc(c.category) : "") + "</span>" +
-          "    <div class='conv-badges'>" + unread + resolved + "<span class='pill p-" + esc(c.priority) + "'>" + esc(c.priority) + "</span></div>" +
+          "    <div class='conv-badges'>" + unread + resolved + owner + "<span class='pill p-" + esc(c.priority) + "'>" + esc(c.priority) + "</span></div>" +
           "  </div>" +
           "  <div class='conv-preview'>" + esc(c.lastMessagePreview || "(fără mesaje)") + "</div>" +
           "</div>"
@@ -178,21 +219,43 @@ export function renderDashboardHtml(user: AuthUser): string {
       renderChatPane(data.conversation);
     }
 
+    function substituteCannedVars(text, conv) {
+      return String(text)
+        .split("{{agent_name}}").join(currentUser.name || "Agent")
+        .split("{{category}}").join((conv && conv.category) ? conv.category : "General");
+    }
+
     function renderChatPane(conv) {
       if (!conv) return;
       const nextStatus = conv.status === "open" ? "resolved" : "open";
       const statusBtnLabel = conv.status === "open" ? "Marchează rezolvat" : "Redeschide";
+      const claimedByOther = Boolean(conv.assignedAgentId && conv.assignedAgentId !== currentUser.id);
+      const claimedByMe = conv.assignedAgentId === currentUser.id;
+      const ownerLabel = conv.assignedAgentName
+        ? "Preluată de: " + conv.assignedAgentName
+        : "Nepreluată (în coadă)";
       const cannedHtml = state.cannedResponses.map((cr, idx) =>
         "<button type='button' class='canned-chip' data-cr-idx='" + idx + "' title='" + esc(cr.body) + "'>" + esc(cr.title) + "</button>"
       ).join("");
+      const agentOptionsHtml = state.agents
+        .map((a) => "<option value='" + esc(a.userId) + "'>" + esc(a.name) + " (" + esc(a.presenceStatus) + " · " + a.activeConversationsCount + "/" + a.maxConcurrentChats + ")</option>")
+        .join("");
 
       chatMainEl.innerHTML =
         "<div class='chat-header'>" +
         "  <div>" +
         "    <strong>" + esc(conv.visitorLabel) + "</strong>" +
         (conv.category ? " <span style='color:#475569;font-size:0.85rem;'>(" + esc(conv.category) + ")</span>" : "") +
+        "    <span class='owner-pill' style='margin-left:0.5rem;'>" + esc(ownerLabel) + "</span>" +
         "  </div>" +
-        "  <div class='chat-controls'>" +
+        "  <div class='chat-controls' style='flex-wrap:wrap;'>" +
+        (!claimedByMe && !claimedByOther ? "<button id='claim-btn' type='button' class='btn-primary'>Preia conversația</button>" : "") +
+        "    <select id='transfer-agent' aria-label='Transferă către agent'>" +
+        "      <option value=''>Coadă comună (nepreluată)</option>" +
+        agentOptionsHtml +
+        "    </select>" +
+        "    <input id='transfer-category' type='text' placeholder='Categorie (opțional)' value='" + esc(conv.category || "") + "' style='padding:0.4rem 0.6rem;border:1px solid #cbd5e1;border-radius:8px;font-size:0.82rem;width:140px;' />" +
+        "    <button id='transfer-btn' type='button'>Transferă către alt agent sau categorie</button>" +
         "    <label for='priority-select' style='font-size:0.8rem;color:#475569;'>Prioritate:</label>" +
         "    <select id='priority-select'>" +
         "      <option value='urgentă'" + (conv.priority === "urgentă" ? " selected" : "") + ">urgentă</option>" +
@@ -203,13 +266,54 @@ export function renderDashboardHtml(user: AuthUser): string {
         "  </div>" +
         "</div>" +
         "<div id='msg-list' class='messages'></div>" +
+        (claimedByOther ? "<div class='claim-warning'>Conversația este preluată de <strong>" + esc(conv.assignedAgentName || "alt agent") + "</strong>. Nu poți trimite răspuns public fără transfer (poți lăsa doar o notă internă).</div>" : "") +
         "<div class='canned-bar'><span style='font-size:0.75rem;color:#64748b;font-weight:600;'>Răspunsuri rapide:</span>" + cannedHtml + "</div>" +
         "<form id='reply-form' class='composer'>" +
-        "  <input id='reply-input' type='text' placeholder='Scrie un răspuns către vizitator...' maxlength='4000' autocomplete='off' />" +
+        "  <label class='note-toggle'><input id='internal-note-cb' type='checkbox'" + (claimedByOther ? " checked" : "") + " /> Notă internă</label>" +
+        "  <input id='reply-input' type='text' placeholder='" + (claimedByOther ? "Scrie o notă internă (vizibilă doar agenților)..." : "Scrie un răspuns către vizitator...") + "' maxlength='4000' autocomplete='off' />" +
         "  <button type='submit' class='btn-primary' style='padding:0.6rem 1rem;border-radius:10px;border:0;cursor:pointer;'>Trimite</button>" +
         "</form>";
 
       renderMessagesOnly();
+
+      const claimBtn = document.getElementById("claim-btn");
+      if (claimBtn) {
+        claimBtn.addEventListener("click", async () => {
+          const res = await fetch("/api/conversations/" + encodeURIComponent(conv.id) + "/claim", {
+            method: "POST"
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            alert(data.error || "Nu s-a putut prelua conversația");
+            return;
+          }
+          await Promise.all([loadConversations(), loadAgents()]);
+          renderChatPane(data.conversation);
+        });
+      }
+
+      document.getElementById("transfer-btn").addEventListener("click", async () => {
+        const targetVal = document.getElementById("transfer-agent").value;
+        const catVal = document.getElementById("transfer-category").value.trim();
+        const res = await fetch("/api/conversations/" + encodeURIComponent(conv.id) + "/transfer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            targetAgentId: targetVal ? targetVal : null,
+            category: catVal
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || "Transfer eșuat");
+          return;
+        }
+        if (data.systemMessage && !state.messages.some((m) => m.id === data.systemMessage.id)) {
+          state.messages.push(data.systemMessage);
+        }
+        await Promise.all([loadConversations(), loadAgents()]);
+        renderChatPane(data.conversation);
+      });
 
       document.getElementById("priority-select").addEventListener("change", async (e) => {
         const res = await fetch("/api/conversations/" + encodeURIComponent(conv.id), {
@@ -228,7 +332,7 @@ export function renderDashboardHtml(user: AuthUser): string {
         });
         if (res.ok) {
           const data = await res.json();
-          await loadConversations();
+          await Promise.all([loadConversations(), loadAgents()]);
           renderChatPane(data.conversation);
         }
       });
@@ -238,7 +342,7 @@ export function renderDashboardHtml(user: AuthUser): string {
           const item = state.cannedResponses[Number(btn.getAttribute("data-cr-idx"))];
           const input = document.getElementById("reply-input");
           if (item && input) {
-            input.value = item.body;
+            input.value = substituteCannedVars(item.body, conv);
             input.focus();
           }
         });
@@ -247,34 +351,40 @@ export function renderDashboardHtml(user: AuthUser): string {
       document.getElementById("reply-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const input = document.getElementById("reply-input");
+        const isInternalNote = document.getElementById("internal-note-cb").checked;
         const body = input.value.trim();
         if (!body) return;
-        input.value = "";
         const res = await fetch("/api/conversations/" + encodeURIComponent(conv.id) + "/messages", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body, clientMsgId: crypto.randomUUID() })
+          body: JSON.stringify({ body, isInternalNote, clientMsgId: crypto.randomUUID() })
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.message && !state.messages.some((m) => m.id === data.message.id)) {
-            state.messages.push(data.message);
-            renderMessagesOnly();
-          }
-          await loadConversations();
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || "Eroare la trimitere");
+          return;
         }
+        input.value = "";
+        if (data.message && !state.messages.some((m) => m.id === data.message.id)) {
+          state.messages.push(data.message);
+          renderMessagesOnly();
+        }
+        await Promise.all([loadConversations(), loadAgents()]);
       });
     }
 
     function renderMessagesOnly() {
       const listEl = document.getElementById("msg-list");
       if (!listEl) return;
-      listEl.innerHTML = state.messages.map((m) =>
-        "<div class='msg " + esc(m.senderType) + "'>" +
-        "  <div>" + esc(m.body) + "</div>" +
-        "  <div class='msg-meta'>" + esc(m.senderName) + " · " + fmtTime(m.createdAt) + "</div>" +
-        "</div>"
-      ).join("");
+      listEl.innerHTML = state.messages.map((m) => {
+        const noteTag = m.senderType === "internal_note" ? "<span style='font-weight:700;'>[Notă internă]</span> " : "";
+        return (
+          "<div class='msg " + esc(m.senderType) + "'>" +
+          "  <div>" + noteTag + esc(m.body) + "</div>" +
+          "  <div class='msg-meta'>" + esc(m.senderName) + " · " + fmtTime(m.createdAt) + "</div>" +
+          "</div>"
+        );
+      }).join("");
       listEl.scrollTop = listEl.scrollHeight;
     }
 
@@ -299,7 +409,12 @@ export function renderDashboardHtml(user: AuthUser): string {
           }
           await loadConversations();
         } else if (frame.type === "conversation:created" || frame.type === "conversation:updated") {
-          await loadConversations();
+          await Promise.all([loadConversations(), loadAgents()]);
+          if (frame.payload && frame.payload.conversation && frame.payload.conversation.id === state.selectedId) {
+            renderChatPane(frame.payload.conversation);
+          }
+        } else if (frame.type === "presence:updated") {
+          await loadAgents();
         }
       };
       ws.onclose = () => {
@@ -309,6 +424,20 @@ export function renderDashboardHtml(user: AuthUser): string {
       };
     }
 
+    document.querySelectorAll(".presence-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const status = btn.getAttribute("data-status");
+        const res = await fetch("/api/agents/me/presence", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ presenceStatus: status })
+        });
+        if (res.ok) {
+          await loadAgents();
+        }
+      });
+    });
+
     statusFilterEl.addEventListener("change", () => void loadConversations());
     priorityFilterEl.addEventListener("change", () => void loadConversations());
     document.getElementById("logout-btn").addEventListener("click", async () => {
@@ -316,7 +445,7 @@ export function renderDashboardHtml(user: AuthUser): string {
       window.location.href = "/login";
     });
 
-    void loadCanned().then(loadConversations).then(connectWs);
+    void Promise.all([loadCanned(), loadAgents()]).then(loadConversations).then(connectWs);
   </script>
 </body>
 </html>`;

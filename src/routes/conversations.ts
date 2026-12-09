@@ -6,14 +6,19 @@ import type { AppConfig } from "../config.js";
 import type { RealtimeHub } from "../chat/realtime.js";
 import {
   addMessage,
+  claimConversation,
   getConversationForAgent,
   getDefaultWorkspaceForAgent,
   listCannedResponses,
   listConversations,
   listMessages,
+  listWorkspaceAgents,
   markConversationRead,
+  normalizePresenceStatus,
   normalizePriority,
   normalizeStatus,
+  transferConversation,
+  updateAgentPresence,
   updateConversation,
   upsertCannedResponse,
   type WorkspaceRecord,
@@ -112,14 +117,16 @@ export function registerConversationRoutes(
 
     const rawAfter = Number(request.query.afterSeq ?? 0);
     const afterSeq = Number.isFinite(rawAfter) && rawAfter > 0 ? Math.floor(rawAfter) : 0;
-    const messages = await listMessages(pool, conversation.id, afterSeq);
+    const messages = await listMessages(pool, conversation.id, afterSeq, {
+      includeInternal: true,
+    });
 
     return reply.code(200).send({ conversation, messages });
   });
 
   app.post<{
     Params: { id: string };
-    Body: { body?: unknown; clientMsgId?: unknown };
+    Body: { body?: unknown; clientMsgId?: unknown; isInternalNote?: unknown };
   }>("/api/conversations/:id/messages", async (request, reply) => {
     const ctx = await requireAgentContext(request, reply, pool, config);
     if (!ctx) {
@@ -129,6 +136,13 @@ export function registerConversationRoutes(
     const existing = await getConversationForAgent(pool, request.params.id, ctx.workspace.id);
     if (!existing) {
       return reply.code(404).send({ error: "Conversation not found" });
+    }
+
+    const isInternalNote = request.body?.isInternalNote === true;
+    if (!isInternalNote && existing.assignedAgentId && existing.assignedAgentId !== ctx.user.id) {
+      return reply.code(409).send({
+        error: `Conversația este preluată de ${existing.assignedAgentName ?? "alt agent"}. Solicită transferul.`,
+      });
     }
 
     const text = typeof request.body?.body === "string" ? request.body.body.trim() : "";
@@ -143,7 +157,7 @@ export function registerConversationRoutes(
 
     const result = await addMessage(pool, {
       conversationId: existing.id,
-      senderType: "agent",
+      senderType: isInternalNote ? "internal_note" : "agent",
       senderUserId: ctx.user.id,
       senderName: ctx.user.name,
       body: text,
@@ -210,6 +224,115 @@ export function registerConversationRoutes(
 
     realtime.broadcastConversationUpdated(ctx.workspace.id, updated);
     return reply.code(200).send({ conversation: updated });
+  });
+
+  app.post<{
+    Params: { id: string };
+  }>("/api/conversations/:id/claim", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const result = await claimConversation(pool, {
+      conversationId: request.params.id,
+      workspaceId: ctx.workspace.id,
+      agentId: ctx.user.id,
+      agentName: ctx.user.name,
+    });
+
+    if (!result.ok) {
+      return reply.code(result.code).send({ error: result.error });
+    }
+
+    realtime.broadcastConversationUpdated(ctx.workspace.id, result.conversation);
+    return reply.code(200).send({ conversation: result.conversation });
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { targetAgentId?: unknown; category?: unknown };
+  }>("/api/conversations/:id/transfer", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const b = request.body ?? {};
+    const targetAgentId =
+      b.targetAgentId === null
+        ? null
+        : typeof b.targetAgentId === "string" && b.targetAgentId.trim()
+          ? b.targetAgentId.trim()
+          : undefined;
+    const category =
+      typeof b.category === "string" ? b.category.trim() : undefined;
+
+    if (targetAgentId === undefined && category === undefined) {
+      return reply.code(400).send({ error: "targetAgentId or category is required" });
+    }
+
+    const result = await transferConversation(pool, {
+      conversationId: request.params.id,
+      workspaceId: ctx.workspace.id,
+      fromAgentName: ctx.user.name,
+      targetAgentId,
+      category,
+    });
+
+    if (!result.ok) {
+      return reply.code(result.code).send({ error: result.error });
+    }
+
+    realtime.broadcastMessage(ctx.workspace.id, result.conversation, result.systemMessage);
+    realtime.broadcastConversationUpdated(ctx.workspace.id, result.conversation);
+    return reply.code(200).send({
+      conversation: result.conversation,
+      systemMessage: result.systemMessage,
+    });
+  });
+
+  app.get("/api/agents", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+    const agents = await listWorkspaceAgents(pool, ctx.workspace.id);
+    return reply.code(200).send({ agents });
+  });
+
+  app.patch<{
+    Body: { presenceStatus?: unknown; maxConcurrentChats?: unknown };
+  }>("/api/agents/me/presence", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const presenceStatus = normalizePresenceStatus(request.body?.presenceStatus);
+    if (!presenceStatus) {
+      return reply.code(400).send({ error: "Invalid presenceStatus" });
+    }
+
+    let maxConcurrentChats: number | undefined;
+    if (request.body?.maxConcurrentChats !== undefined) {
+      const rawMax = Number(request.body.maxConcurrentChats);
+      if (!Number.isInteger(rawMax) || rawMax < 1 || rawMax > 50) {
+        return reply.code(400).send({ error: "maxConcurrentChats must be an integer between 1 and 50" });
+      }
+      maxConcurrentChats = rawMax;
+    }
+
+    const agent = await updateAgentPresence(pool, ctx.workspace.id, ctx.user.id, {
+      presenceStatus,
+      maxConcurrentChats,
+    });
+    if (!agent) {
+      return reply.code(404).send({ error: "Agent membership not found" });
+    }
+
+    realtime.broadcastPresenceUpdated(ctx.workspace.id, agent);
+    return reply.code(200).send({ agent });
   });
 
   app.get("/api/canned-responses", async (request, reply) => {
