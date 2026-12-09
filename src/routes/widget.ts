@@ -196,7 +196,9 @@ export function registerWidgetRoutes(
 
     const rawAfter = Number(request.query.afterSeq ?? 0);
     const afterSeq = Number.isFinite(rawAfter) && rawAfter > 0 ? Math.floor(rawAfter) : 0;
-    const messages = await listMessages(pool, conversation.id, afterSeq);
+    const messages = await listMessages(pool, conversation.id, afterSeq, {
+      includeInternal: false,
+    });
 
     return reply.code(200).send({ conversation, messages });
   });

@@ -14,6 +14,7 @@ import {
   getDefaultWorkspaceForAgent,
   getWorkspaceByPublicKey,
   listMessages,
+  type AgentMemberRecord,
   type ConversationRecord,
   type MessageRecord,
 } from "./service.js";
@@ -290,7 +291,9 @@ export class RealtimeHub {
         typeof payload.afterSeq === "number" && Number.isFinite(payload.afterSeq)
           ? Math.max(0, Math.floor(payload.afterSeq))
           : 0;
-      const messages = await listMessages(this.pool, targetConversationId, afterSeq);
+      const messages = await listMessages(this.pool, targetConversationId, afterSeq, {
+        includeInternal: meta.role === "agent",
+      });
       sendJson(ws, "chat:sync", { conversationId: targetConversationId, messages });
       return;
     }
@@ -339,9 +342,16 @@ export class RealtimeHub {
           sendJson(ws, "error", { message: "Conversation not found" });
           return;
         }
+        const isInternalNote = payload.isInternalNote === true;
+        if (!isInternalNote && conv.assignedAgentId && conv.assignedAgentId !== meta.user.id) {
+          sendJson(ws, "error", {
+            message: "Conversația este preluată de alt agent. Solicită transferul.",
+          });
+          return;
+        }
         const result = await addMessage(this.pool, {
           conversationId,
-          senderType: "agent",
+          senderType: isInternalNote ? "internal_note" : "agent",
           senderUserId: meta.user.id,
           senderName: meta.user.name,
           body,
@@ -395,6 +405,16 @@ export class RealtimeHub {
     }
   }
 
+  broadcastPresenceUpdated(workspaceId: string, agent: AgentMemberRecord): void {
+    const agents = this.agentSockets.get(workspaceId);
+    if (!agents) {
+      return;
+    }
+    for (const ws of agents) {
+      sendJson(ws, "presence:updated", { agent });
+    }
+  }
+
   broadcastMessage(
     workspaceId: string,
     conversation: ConversationRecord,
@@ -405,6 +425,9 @@ export class RealtimeHub {
       for (const ws of agents) {
         sendJson(ws, "message:new", { conversation, message });
       }
+    }
+    if (message.senderType === "internal_note") {
+      return;
     }
     const visitors = this.visitorSockets.get(conversation.id);
     if (visitors) {

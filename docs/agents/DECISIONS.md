@@ -74,3 +74,28 @@ Pentru pornirea pilotului live de minim 10 zile pe `https://app-camin-rehearsal.
 - Migrarea incrementală `migrations/002_conversations_and_widget.sql` adaugă `workspaces`, `workspace_members`, `conversations`, `messages` și `canned_responses`.
 - Seed-ul adaugă workspace-ul `camin-pilot`, al doilea agent (`agent2@camin.local`) și cele 3 șabloane FAQ/canned responses din `INTERVIEW.md`.
 - Orice origin neautorizat primește `403 Forbidden` fără headere CORS pe REST și refuz `403` la upgrade-ul WS.
+
+---
+
+## D-003: Coordonare multi-agent — prezență, limită conversații simultane, claim exclusiv, transfer și note interne
+
+- **Data**: 2026-12-10
+- **Status**: approved
+- **Autor**: Agent AI / Echipa P48
+
+### 1. Context
+Pentru a preveni suprapunerea celor 2 agenți reali în pilot (`agent@p48.local` și `agent2@camin.local`) și a respecta cerințele `REQ-M03` și `REQ-M04`, consola trebuie să suporte status de prezență (`online` / `ocupat` / `pauză`), limită de conversații active simultane per agent, preluare exclusivă (`claim`), transfer între agenți/categorii, note interne izolate de vizitator și variabile dinamice în răspunsurile rapide (`{{agent_name}}`, `{{category}}`).
+
+### 2. Alternative Analizate
+- **Opțiunea A (Aleasă)**: **Stare persistentă în PostgreSQL (`workspace_members.presence_status`, `workspace_members.max_concurrent_chats`, `conversations.assigned_agent_id`, `messages.sender_type = 'internal_note'`)** cu verificare tranzacțională la `claim` / `transfer` / trimitere mesaj public și filtrare strictă a notelor interne atât în interogările widget REST, cât și în difuzarea WebSocket către vizitatori.
+- **Opțiunea B (Respinsă)**: Stocarea prezenței și a blocării conversației doar în memorie (`Map` în procesul Node.js) — se pierde la restart și nu poate fi testată/garantată atomic în PostgreSQL.
+
+### 3. Decizia Adoptată
+- **Prezență & limită simultană (`workspace_members`)**: Fiecare membru are `presence_status` (`'online' | 'ocupat' | 'pauză'`, default `'online'`) și `max_concurrent_chats` (default `3`).
+- **Claim exclusiv & transfer (`conversations.assigned_agent_id`)**: Preluarea (`POST /api/conversations/:id/claim`) este atomică în tranzacție SQL: verifică să nu fie preluată deja de alt agent (`409 Conflict`) și ca agentul curent să nu depășească `max_concurrent_chats` (`409 Conflict`). Alt agent nu poate trimite mesaj public peste o conversație preluată de coleg (`409 Conflict`) fără transfer explicit (`POST /api/conversations/:id/transfer`).
+- **Note interne (`sender_type = 'internal_note'`)**: Mesajele de tip `internal_note` sunt excluse din `GET /api/widget/conversations/:id/messages`, din `POST /api/widget/conversations` (reluare conversație) și din evenimentele WS `chat:sync` / `message:new` trimise către socket-urile de tip `visitor`.
+- **Variabile în răspunsuri rapide**: `canned_responses` suportă substituția dinamică `{{agent_name}}` și `{{category}}` la inserare/trimitere din consola de agenți.
+
+### 4. Consecințe
+- Migrarea incrementală `migrations/003_agent_presence_and_notes.sql` extinde `workspace_members`, asigură `assigned_agent_id` + index pe `conversations` și actualizează constrângerea `CHECK` pe `messages.sender_type`.
+- Teste automate pe PostgreSQL verifică exclusivitatea claim-ului, limita de conversații simultane, transferul și izolarea completă a notelor interne față de `/api/widget/*`.
