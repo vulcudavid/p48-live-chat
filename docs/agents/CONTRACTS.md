@@ -64,6 +64,9 @@ Indecși:
 | `workspace_id` | `UUID` | `NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE` |
 | `user_id` | `UUID` | `NOT NULL REFERENCES users(id) ON DELETE CASCADE` |
 | `role` | `TEXT` | `NOT NULL DEFAULT 'agent' CHECK (role IN ('admin', 'supervizor', 'agent'))` |
+| `presence_status` | `TEXT` | `NOT NULL DEFAULT 'online' CHECK (presence_status IN ('online', 'ocupat', 'pauză'))` |
+| `max_concurrent_chats` | `INTEGER` | `NOT NULL DEFAULT 3 CHECK (max_concurrent_chats >= 1 AND max_concurrent_chats <= 50)` |
+| `presence_updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` |
 
 Cheie primară compusă: `PRIMARY KEY (workspace_id, user_id)`.
@@ -95,7 +98,7 @@ Cheie primară compusă: `PRIMARY KEY (workspace_id, user_id)`.
 | `conversation_id` | `UUID` | `NOT NULL REFERENCES conversations(id) ON DELETE CASCADE` |
 | `seq` | `BIGINT` | `NOT NULL` |
 | `client_msg_id` | `TEXT` | `NOT NULL` |
-| `sender_type` | `TEXT` | `NOT NULL CHECK (sender_type IN ('visitor', 'agent', 'system'))` |
+| `sender_type` | `TEXT` | `NOT NULL CHECK (sender_type IN ('visitor', 'agent', 'system', 'internal_note'))` |
 | `sender_user_id` | `UUID` | `REFERENCES users(id) ON DELETE SET NULL` |
 | `sender_name` | `TEXT` | `NOT NULL` |
 | `body` | `TEXT` | `NOT NULL` |
@@ -189,9 +192,13 @@ Necesită cookie `p48_session` valid și neexpirat.
 - `GET /` și `GET /dashboard`: redirect `302` la `/login` dacă utilizatorul nu este autentificat sau are rol `vizitator`; altfel livrează consola HTML/JS de agenți.
 - `GET /api/conversations?status=open|resolved|all&priority=urgentă|normală|scăzută|all`: listează conversațiile workspace-ului ordonate după status, prioritate și activitate.
 - `GET /api/conversations/:id?afterSeq=<n>&markRead=true|false`: returnează conversația și mesajele; implicit resetează `unread_agent_count`.
-- `POST /api/conversations/:id/messages`: trimite răspuns ca agent (`body`, `clientMsgId`), actualizează `unread_agent_count = 0` și transmite prin WS către vizitator și ceilalți agenți.
+- `POST /api/conversations/:id/messages`: trimite răspuns ca agent (`body`, `clientMsgId`, `isInternalNote?: boolean`), actualizează `unread_agent_count = 0` și transmite prin WS către vizitator (doar dacă nu este `internal_note`) și către agenți. Returnează `409 Conflict` dacă un alt agent încearcă să trimită răspuns public peste o conversație preluată de coleg.
+- `POST /api/conversations/:id/claim`: preia exclusiv conversația pentru agentul autentificat (`409 Conflict` dacă e deja preluată de alt agent sau dacă agentul a atins `max_concurrent_chats`).
+- `POST /api/conversations/:id/transfer`: transferă conversația către alt agent (`targetAgentId`) și/sau altă categorie (`category`), adăugând un mesaj `system`.
 - `PATCH /api/conversations/:id`: actualizează `priority` (`urgentă` | `normală` | `scăzută`), `status` (`open` | `resolved`), `assignToMe`, `markRead`.
-- `GET /api/canned-responses`: listează răspunsurile rapide ale workspace-ului.
+- `GET /api/agents`: listează agenții din workspace cu `presenceStatus`, `maxConcurrentChats` și `activeConversationsCount`.
+- `PATCH /api/agents/me/presence`: actualizează `presenceStatus` (`online` | `ocupat` | `pauză`) și opțional `maxConcurrentChats` pentru agentul curent.
+- `GET /api/canned-responses`: listează răspunsurile rapide ale workspace-ului (suportă variabile `{{agent_name}}`, `{{category}}`).
 - `POST /api/canned-responses`: creează sau actualizează un răspuns rapid (`slug`, `category`, `title`, `shortcut`, `body`, `quickPrompt`, `sortOrder`).
 
 ---
@@ -208,10 +215,11 @@ Format cadre JSON `{ "type": string, "payload": object }`:
 - `ping` / `pong`: keepalive.
 - `chat:send`: trimitere mesaj (`conversationId`, `body`, `clientMsgId`).
 - `message:ack`: confirmare persistență către expeditor (`conversationId`, `clientMsgId`, `message`, `deduplicated`).
-- `message:new`: difuzare mesaj nou către vizitatorul conversației și agenții din workspace (`conversation`, `message`).
-- `chat:sync`: cerere (`conversationId`, `afterSeq`) și răspuns cu mesajele lipsă după reconectare (`conversationId`, `messages`).
+- `message:new`: difuzare mesaj nou către vizitatorul conversației (exclus pentru `internal_note`) și agenții din workspace (`conversation`, `message`).
+- `chat:sync`: cerere (`conversationId`, `afterSeq`) și răspuns cu mesajele lipsă după reconectare (`conversationId`, `messages`, fără `internal_note` pentru vizitator).
 - `conversation:created`: notificare către agenți la o conversație nouă.
-- `conversation:updated`: notificare către agenți și vizitator la schimbare prioritate/status/citire.
+- `conversation:updated`: notificare către agenți și vizitator la schimbare prioritate/status/citire/claim/transfer.
+- `presence:updated`: notificare către agenți la schimbarea statusului de prezență al unui coleg.
 - `error`: eroare de validare sau autorizare (`{ message }`).
 
 ---
