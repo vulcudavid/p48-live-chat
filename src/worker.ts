@@ -1,18 +1,29 @@
 import { pathToFileURL } from "node:url";
 import type { Pool } from "pg";
+import { processAgentHeartbeatTimeouts, systemClock, type Clock } from "./chat/presence-monitor.js";
 import { loadConfig, type AppConfig } from "./config.js";
 import { createPool } from "./db/pool.js";
 
-export async function runWorkerTick(pool: Pool): Promise<{ prunedSessions: number }> {
+export async function runWorkerTick(
+  pool: Pool,
+  options: { clock?: Clock; timeoutMs?: number } = {}
+): Promise<{ prunedSessions: number; timedOutAgents: number }> {
   const result = await pool.query("DELETE FROM sessions WHERE expires_at <= NOW()");
-  return { prunedSessions: result.rowCount ?? 0 };
+  const { timedOutAgents } = await processAgentHeartbeatTimeouts(pool, {
+    clock: options.clock ?? systemClock,
+    timeoutMs: options.timeoutMs,
+  });
+  return {
+    prunedSessions: result.rowCount ?? 0,
+    timedOutAgents: timedOutAgents.length,
+  };
 }
 
 export async function startWorker(deps: {
   config: AppConfig;
   pool: Pool;
 }): Promise<{ stop: () => Promise<void> }> {
-  await runWorkerTick(deps.pool);
+  await runWorkerTick(deps.pool, { timeoutMs: deps.config.agentHeartbeatTimeoutMs });
 
   let running = false;
   const timer = setInterval(() => {
@@ -20,7 +31,7 @@ export async function startWorker(deps: {
       return;
     }
     running = true;
-    runWorkerTick(deps.pool)
+    runWorkerTick(deps.pool, { timeoutMs: deps.config.agentHeartbeatTimeoutMs })
       .catch((err: unknown) => {
         console.error("Worker tick error:", err);
       })

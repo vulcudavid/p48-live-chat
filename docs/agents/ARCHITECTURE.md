@@ -12,9 +12,10 @@
 |---|---|
 | `src/config.ts` | Validare strictă a variabilelor de mediu la pornire (`SESSION_SECRET`, `DATABASE_URL`, `PORT`), fără fallback-uri hardcodate |
 | `src/db/pool.ts` | Factory pentru `pg.Pool` cu suport opțional `DATABASE_SSL=true` |
-| `src/db/migrate.ts`, `migrations/001_init.sql`, `migrations/002_conversations_and_widget.sql`, `migrations/003_agent_presence_and_notes.sql`, `migrations/004_routing_and_queue.sql` | Runner tranzacțional de migrări SQL cu advisory lock (`pg_advisory_lock`) și schema completă (auth + conversații + widget + canned responses + prezență agenți + `internal_note` + `skills` + `first_agent_response_at`) |
+| `src/db/migrate.ts`, `migrations/001_init.sql`, `migrations/002_conversations_and_widget.sql`, `migrations/003_agent_presence_and_notes.sql`, `migrations/004_routing_and_queue.sql`, `migrations/005_agent_heartbeat.sql` | Runner tranzacțional de migrări SQL cu advisory lock (`pg_advisory_lock`) și schema completă (auth + conversații + widget + canned responses + prezență agenți + `internal_note` + `skills` + `first_agent_response_at` + `last_heartbeat_at`) |
 | `src/db/seed.ts`, `src/db/seed-workspace.ts` | Seed idempotent pentru cele 4 roluri (`admin`, `supervizor`, `agent`, `vizitator`), workspace-ul `camin-pilot`, `agent2@camin.local` și cele 3 răspunsuri rapide |
 | `src/chat/origins.ts` | Validare strictă a originilor permise (`https://app-camin-rehearsal.vercel.app`, `localhost:*`) și headere CORS pentru widget |
+| `src/chat/presence-monitor.ts` | Monitorizare heartbeat agenți cu `Clock` injectabil, evicție la timeout (`pauză`) și failover automat al conversațiilor active |
 | `src/chat/router.ts` | Funcție pură fără efecte secundare pentru rutare (departament/competențe/încărcare), coadă FIFO prioritară și estimare timp de așteptare din istoric |
 | `src/chat/sanitize.ts` | Sanitizare strictă anti-XSS (`sanitizeText`: eliminare caractere de control, `<script>`/`<style>` și tag-uri HTML) pe mesaje și metadate |
 | `src/chat/service.ts` | Serviciu conversații persistente, `seq` monotonic per conversație, deduplicare `client_msg_id`, prezență agenți (`online`/`ocupat`/`pauză`), claim exclusiv cu limită simultană, transfer, `internal_note` și `canned_responses` cu variabile |
@@ -50,3 +51,5 @@
 | `tests/ordering-and-concurrency.test.ts` | 7 teste PostgreSQL dedicate pentru ordonare `seq`, deduplicare paralelă `client_msg_id` (REST & WS), `chat:sync`, coadă offline și cursă paralelă `claim` |
 | `tests/router.test.ts` | 8 teste unitare pentru funcția pură de rutare, coadă FIFO prioritară și estimare din istoric (`REQ-T04`, `REQ-W03`, `REQ-W04`) |
 | `tests/routing-integration.test.ts` | Teste PostgreSQL pentru rutare pe departament/încărcare, fallback în coadă, prioritate revenire vizitator, estimare din istoric și izolare date agenți în widget |
+| `tests/heartbeat-presence.test.ts` | Teste PostgreSQL pentru heartbeat (`POST /api/agents/me/heartbeat`) și evicție la timeout cu `Clock` injectabil (`REQ-T02`) |
+| `tests/failover-simulated-time.test.ts` | Test cu timp simulat pe PostgreSQL pentru deconectare bruscă, evicție din rutare și failover fără pierdere de context cu mesaj sistem (`REQ-W02`, `REQ-D03`) |
