@@ -7,7 +7,7 @@ import {
 } from "./router.js";
 import { sanitizeText } from "./sanitize.js";
 
-export type ConversationStatus = "open" | "resolved";
+export type ConversationStatus = "open" | "offline_ticket" | "resolved";
 export type ConversationPriority = "urgentă" | "normală" | "scăzută";
 export type SenderType = "visitor" | "agent" | "system" | "internal_note";
 export type AgentPresenceStatus = "online" | "ocupat" | "pauză";
@@ -43,6 +43,7 @@ export interface ConversationRecord {
   id: string;
   workspaceId: string;
   visitorLabel: string;
+  visitorEmail: string | null;
   category: string | null;
   status: ConversationStatus;
   priority: ConversationPriority;
@@ -94,6 +95,7 @@ interface ConversationRow {
   id: string;
   workspace_id: string;
   visitor_label: string;
+  visitor_email?: string | null;
   category: string | null;
   status: ConversationStatus;
   priority: ConversationPriority;
@@ -152,6 +154,7 @@ function mapConversation(row: ConversationRow): ConversationRecord {
     id: row.id,
     workspaceId: row.workspace_id,
     visitorLabel: row.visitor_label,
+    visitorEmail: row.visitor_email ?? null,
     category: row.category,
     status: row.status,
     priority: row.priority,
@@ -218,7 +221,7 @@ export function normalizeStatus(raw: unknown): ConversationStatus | null {
     return null;
   }
   const normalized = raw.trim().toLowerCase();
-  if (normalized === "open" || normalized === "resolved") {
+  if (normalized === "open" || normalized === "resolved" || normalized === "offline_ticket") {
     return normalized;
   }
   return null;
@@ -258,7 +261,7 @@ export function createVisitorToken(): string {
 }
 
 const CONVERSATION_COLUMNS = `
-  id, workspace_id, visitor_label, category, status, priority,
+  id, workspace_id, visitor_label, visitor_email, category, status, priority,
   assigned_agent_id, page_url, last_seq, unread_agent_count,
   last_message_at, last_message_preview, created_at, updated_at, resolved_at
 `;
@@ -426,7 +429,7 @@ async function insertMessageTx(
       `UPDATE conversations
        SET last_seq = last_seq + 1,
            unread_agent_count = unread_agent_count + 1,
-           status = 'open',
+           status = CASE WHEN status = 'offline_ticket' THEN 'offline_ticket' ELSE 'open' END,
            resolved_at = NULL,
            last_message_at = NOW(),
            last_message_preview = $2,
@@ -822,7 +825,7 @@ export async function getConversationForAgent(
   workspaceId: string
 ): Promise<ConversationRecord | null> {
   const { rows } = await pool.query<ConversationRow>(
-    `SELECT c.id, c.workspace_id, c.visitor_label, c.category, c.status, c.priority,
+    `SELECT c.id, c.workspace_id, c.visitor_label, c.visitor_email, c.category, c.status, c.priority,
             c.assigned_agent_id, u.name AS assigned_agent_name, c.page_url, c.last_seq,
             c.unread_agent_count, c.last_message_at, c.last_message_preview,
             c.created_at, c.updated_at, c.resolved_at
@@ -853,7 +856,7 @@ export async function listConversations(
   }
 
   const { rows } = await pool.query<ConversationRow>(
-    `SELECT c.id, c.workspace_id, c.visitor_label, c.category, c.status, c.priority,
+    `SELECT c.id, c.workspace_id, c.visitor_label, c.visitor_email, c.category, c.status, c.priority,
             c.assigned_agent_id, u.name AS assigned_agent_name, c.page_url, c.last_seq,
             c.unread_agent_count, c.last_message_at, c.last_message_preview,
             c.created_at, c.updated_at, c.resolved_at
@@ -881,7 +884,7 @@ export async function listVisitorHistory(
   }
   const tokenHash = hashVisitorToken(visitorToken.trim(), secret);
   const { rows: convRows } = await pool.query<ConversationRow>(
-    `SELECT c.id, c.workspace_id, c.visitor_label, c.category, c.status, c.priority,
+    `SELECT c.id, c.workspace_id, c.visitor_label, c.visitor_email, c.category, c.status, c.priority,
             c.assigned_agent_id, u.name AS assigned_agent_name, c.page_url, c.last_seq,
             c.unread_agent_count, c.last_message_at, c.last_message_preview,
             c.created_at, c.updated_at, c.resolved_at
@@ -929,7 +932,7 @@ export async function listVisitorHistoryForAgent(
   workspaceId: string
 ): Promise<ConversationRecord[]> {
   const { rows } = await pool.query<ConversationRow>(
-    `SELECT c2.id, c2.workspace_id, c2.visitor_label, c2.category, c2.status, c2.priority,
+    `SELECT c2.id, c2.workspace_id, c2.visitor_label, c2.visitor_email, c2.category, c2.status, c2.priority,
             c2.assigned_agent_id, u.name AS assigned_agent_name, c2.page_url, c2.last_seq,
             c2.unread_agent_count, c2.last_message_at, c2.last_message_preview,
             c2.created_at, c2.updated_at, c2.resolved_at
@@ -1136,6 +1139,93 @@ export async function reassignAgentConversationsTx(
   }
 
   return results;
+}
+
+export async function countOnlineAgents(
+  pool: Pool,
+  workspaceId: string
+): Promise<number> {
+  const { rows } = await pool.query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt
+     FROM workspace_members wm
+     JOIN users u ON u.id = wm.user_id
+     WHERE wm.workspace_id = $1
+       AND u.is_active = TRUE
+       AND wm.role = 'agent'
+       AND wm.presence_status = 'online'`,
+    [workspaceId]
+  );
+  return Number(rows[0]?.cnt ?? 0);
+}
+
+export async function createOfflineTicket(
+  pool: Pool,
+  secret: string,
+  params: {
+    workspaceId: string;
+    visitorToken?: string;
+    visitorName?: string;
+    visitorEmail: string;
+    category?: string;
+    pageUrl?: string;
+    message: string;
+    clientMsgId?: string;
+  }
+): Promise<{
+  visitorToken: string;
+  conversation: ConversationRecord;
+  message: MessageRecord;
+}> {
+  const rawToken = params.visitorToken?.trim() || createVisitorToken();
+  const tokenHash = hashVisitorToken(rawToken, secret);
+  const cleanVisitorName = params.visitorName
+    ? sanitizeText(params.visitorName).slice(0, 60)
+    : "";
+  const visitorLabel = cleanVisitorName
+    ? `${cleanVisitorName} (#${tokenHash.slice(0, 4).toUpperCase()})`
+    : `Vizitator #${tokenHash.slice(0, 4).toUpperCase()}`;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const inserted = await client.query<ConversationRow>(
+      `INSERT INTO conversations (
+         workspace_id, visitor_token_hash, visitor_label, visitor_email, category, status, page_url
+       )
+       VALUES ($1, $2, $3, $4, $5, 'offline_ticket', $6)
+       RETURNING ${CONVERSATION_COLUMNS}`,
+      [
+        params.workspaceId,
+        tokenHash,
+        visitorLabel,
+        params.visitorEmail,
+        params.category?.trim() || null,
+        params.pageUrl?.trim() || null,
+      ]
+    );
+
+    const conv = mapConversation(inserted.rows[0]!);
+    const msgResult = await insertMessageTx(client, {
+      conversationId: conv.id,
+      senderType: "visitor",
+      senderName: visitorLabel,
+      body: params.message,
+      clientMsgId: params.clientMsgId?.trim() || randomUUID(),
+    });
+
+    await client.query("COMMIT");
+    return {
+      visitorToken: rawToken,
+      conversation: msgResult.conversation,
+      message: msgResult.message,
+    };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function listWorkspaceAgents(

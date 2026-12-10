@@ -98,6 +98,7 @@ export function renderDashboardHtml(user: AuthUser): string {
       <div class="filters">
         <select id="filter-status" aria-label="Filtrează după status">
           <option value="open">Deschise (open)</option>
+          <option value="offline_ticket">Tichete offline</option>
           <option value="resolved">Rezolvate (resolved)</option>
           <option value="all">Toate statusurile</option>
         </select>
@@ -187,7 +188,11 @@ export function renderDashboardHtml(user: AuthUser): string {
       convListEl.innerHTML = state.conversations.map((c) => {
         const active = c.id === state.selectedId ? " active" : "";
         const unread = c.unreadAgentCount > 0 ? "<span class='unread'>" + c.unreadAgentCount + "</span>" : "";
-        const resolved = c.status === "resolved" ? "<span class='pill s-resolved'>rezolvat</span>" : "";
+        const resolved = c.status === "resolved"
+          ? "<span class='pill s-resolved'>rezolvat</span>"
+          : c.status === "offline_ticket"
+            ? "<span class='pill p-normală'>tichet offline</span>"
+            : "";
         const owner = c.assignedAgentName
           ? "<span class='owner-pill'>" + esc(c.assignedAgentName) + "</span>"
           : "<span class='pill p-scăzută'>nepreluată</span>";

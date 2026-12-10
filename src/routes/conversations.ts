@@ -6,6 +6,7 @@ import type { AppConfig } from "../config.js";
 import type { RealtimeHub } from "../chat/realtime.js";
 import { recordAgentHeartbeat } from "../chat/presence-monitor.js";
 import { sanitizeText } from "../chat/sanitize.js";
+import { sendNotificationEmail } from "../notifications/email.js";
 import {
   addMessage,
   claimConversation,
@@ -173,10 +174,35 @@ export function registerConversationRoutes(
       realtime.broadcastConversationUpdated(ctx.workspace.id, result.conversation);
     }
 
+    let emailNotification: { deliveryMode: string; status: string } | null = null;
+    if (
+      !result.deduplicated &&
+      !isInternalNote &&
+      existing.status === "offline_ticket" &&
+      existing.visitorEmail
+    ) {
+      const sent = await sendNotificationEmail(
+        pool,
+        {
+          conversationId: existing.id,
+          recipientEmail: existing.visitorEmail,
+          subject: `Răspuns nou la tichetul tău de suport — ${ctx.workspace.name}`,
+          bodyText: `${ctx.user.name} a răspuns la tichetul tău:\n\n${text}`,
+          kind: "agent_reply",
+        },
+        config.smtp
+      );
+      emailNotification = {
+        deliveryMode: sent.deliveryMode,
+        status: sent.status,
+      };
+    }
+
     return reply.code(result.deduplicated ? 200 : 201).send({
       message: result.message,
       conversation: result.conversation,
       deduplicated: result.deduplicated,
+      emailNotification,
     });
   });
 
@@ -192,7 +218,7 @@ export function registerConversationRoutes(
     const body = request.body ?? {};
     const patch: {
       priority?: "urgentă" | "normală" | "scăzută";
-      status?: "open" | "resolved";
+      status?: "open" | "offline_ticket" | "resolved";
       assignedAgentId?: string | null;
       markRead?: boolean;
     } = {};

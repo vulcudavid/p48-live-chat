@@ -35,7 +35,9 @@ export function renderWidgetScript(): string {
     reconnectTimer: null,
     unreadCount: 0,
     sending: false,
-    queueInfo: null
+    queueInfo: null,
+    isOffline: false,
+    offlineSubmitted: false
   };
 
   function loadSession() {
@@ -249,6 +251,20 @@ export function renderWidgetScript(): string {
         "</div>"
       );
     }
+    if (state.isOffline && !state.conversationId) {
+      html.push(
+        "<div class='p48-faq'>" +
+        "<div class='p48-faq-title'>Momentan nu sunt agenți online — lasă un tichet offline</div>" +
+        "<form id='p48-offline-form' style='display:flex;flex-direction:column;gap:6px;'>" +
+        "<input class='p48-id-input' id='p48-off-email' type='email' required placeholder='Emailul tău (pentru confirmare și răspuns)' />" +
+        "<textarea class='p48-id-input' id='p48-off-msg' rows='3' required maxlength='4000' placeholder='Descrie problema ta...'></textarea>" +
+        "<button class='p48-send' type='submit' style='padding:8px 10px;'>Trimite tichet offline</button>" +
+        "</form></div>"
+      );
+    }
+    if (state.offlineSubmitted) {
+      html.push("<div class='p48-queue-banner'>Tichet offline înregistrat! Am trimis confirmarea și vei primi răspunsul pe email.</div>");
+    }
     if (state.cannedResponses.length > 0) {
       html.push("<div class='p48-faq'><div class='p48-faq-title'>Întrebări frecvente / Categorii rapide</div>");
       for (var i = 0; i < state.cannedResponses.length; i++) {
@@ -281,6 +297,36 @@ export function renderWidgetScript(): string {
       });
     }
 
+    var offForm = shadow.getElementById("p48-offline-form");
+    if (offForm) {
+      offForm.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        var offEmail = shadow.getElementById("p48-off-email").value.trim();
+        var offMsg = shadow.getElementById("p48-off-msg").value.trim();
+        if (!offEmail || !offMsg) return;
+        try {
+          var ticketRes = await apiFetch("/api/widget/offline-tickets", {
+            method: "POST",
+            body: JSON.stringify({
+              visitorToken: state.visitorToken || undefined,
+              visitorName: state.visitorName ? String(state.visitorName).trim() : undefined,
+              email: offEmail,
+              pageUrl: window.location.href,
+              message: offMsg,
+              clientMsgId: makeId()
+            })
+          });
+          state.visitorToken = ticketRes.visitorToken;
+          state.conversationId = ticketRes.conversation.id;
+          state.offlineSubmitted = true;
+          saveSession();
+          if (ticketRes.message) mergeMessages([ticketRes.message]);
+        } catch (err) {
+          setStatus(false, err && err.message ? err.message : "Eroare trimitere tichet");
+        }
+      });
+    }
+
     var faqBtns = messagesEl.querySelectorAll(".p48-faq-btn");
     for (var b = 0; b < faqBtns.length; b++) {
       faqBtns[b].addEventListener("click", function (ev) {
@@ -308,8 +354,9 @@ export function renderWidgetScript(): string {
       var data = await apiFetch("/api/widget/bootstrap", { method: "GET" });
       if (data.workspace && data.workspace.name) titleEl.textContent = data.workspace.name;
       if (Array.isArray(data.cannedResponses)) state.cannedResponses = data.cannedResponses;
+      state.isOffline = Boolean(data.isOffline);
       renderMessages();
-      setStatus(false, "Gata de conversație");
+      setStatus(!state.isOffline, state.isOffline ? "Mod offline (tichet email)" : "Gata de conversație");
     } catch (_) {
       setStatus(false, "Conexiune indisponibilă");
     }
