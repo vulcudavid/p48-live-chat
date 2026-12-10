@@ -378,6 +378,12 @@ async function insertMessageTx(
     clientMsgId: string;
   }
 ): Promise<{ message: MessageRecord; conversation: ConversationRecord; deduplicated: boolean }> {
+  // Serialize concurrent writes & dedup checks per conversation row
+  await client.query(
+    `SELECT id FROM conversations WHERE id = $1 FOR UPDATE`,
+    [params.conversationId]
+  );
+
   const existingMsg = await client.query<MessageRow>(
     `SELECT ${MESSAGE_COLUMNS}
      FROM messages
