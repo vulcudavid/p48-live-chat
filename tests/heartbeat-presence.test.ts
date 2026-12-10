@@ -56,6 +56,9 @@ describe("Agent heartbeat monitoring & simulated-clock presence timeout (REQ-T02
   });
 
   afterAll(async () => {
+    await pool.query(`UPDATE workspace_members SET last_heartbeat_at = NULL WHERE user_id = $1`, [
+      agent1Id,
+    ]);
     await pool.query(`DELETE FROM workspaces WHERE id = $1`, [workspaceId]);
     await pool.end();
   });
