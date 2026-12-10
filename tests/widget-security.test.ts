@@ -139,6 +139,7 @@ describe("Widget security, rate limiting, XSS sanitization and <50KB budget (REQ
         workspaceKey: "camin-pilot",
         initialMessage: "Salut <script>alert(1)</script> camera 12 <img src=x onerror=alert(2)>",
         clientMsgId: "xss-mixed-1",
+        autoRoute: false,
       },
     });
     expect(createRes.statusCode).toBe(201);
