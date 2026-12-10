@@ -13,6 +13,7 @@ import {
   listCannedResponses,
   listConversations,
   listMessages,
+  listVisitorHistoryForAgent,
   listWorkspaceAgents,
   markConversationRead,
   normalizePresenceStatus,
@@ -121,8 +122,9 @@ export function registerConversationRoutes(
     const messages = await listMessages(pool, conversation.id, afterSeq, {
       includeInternal: true,
     });
+    const visitorHistory = await listVisitorHistoryForAgent(pool, conversation.id, ctx.workspace.id);
 
-    return reply.code(200).send({ conversation, messages });
+    return reply.code(200).send({ conversation, messages, visitorHistory });
   });
 
   app.post<{

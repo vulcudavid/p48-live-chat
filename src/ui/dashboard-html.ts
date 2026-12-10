@@ -127,6 +127,7 @@ export function renderDashboardHtml(user: AuthUser): string {
       agents: [],
       selectedId: null,
       messages: [],
+      visitorHistory: [],
       ws: null
     };
 
@@ -213,6 +214,7 @@ export function renderDashboardHtml(user: AuthUser): string {
       if (!res.ok) return;
       const data = await res.json();
       state.messages = data.messages || [];
+      state.visitorHistory = data.visitorHistory || [];
       const idx = state.conversations.findIndex((c) => c.id === id);
       if (idx >= 0) state.conversations[idx] = data.conversation;
       renderConversationList();
@@ -241,6 +243,18 @@ export function renderDashboardHtml(user: AuthUser): string {
         .map((a) => "<option value='" + esc(a.userId) + "'>" + esc(a.name) + " (" + esc(a.presenceStatus) + " · " + a.activeConversationsCount + "/" + a.maxConcurrentChats + ")</option>")
         .join("");
 
+      const historyHtml = state.visitorHistory.length > 0
+        ? "<div style='padding:0.45rem 1rem;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:0.78rem;display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;'>" +
+          "<strong style='color:#475569;'>Istoric vizitator (" + state.visitorHistory.length + "):</strong>" +
+          state.visitorHistory.map((hc) =>
+            "<button type='button' class='canned-chip hist-jump' data-hid='" + esc(hc.id) + "'>" +
+            esc(hc.status === "resolved" ? "Rezolvată" : "Deschisă") +
+            (hc.category ? " · " + esc(hc.category) : "") +
+            "</button>"
+          ).join("") +
+          "</div>"
+        : "";
+
       chatMainEl.innerHTML =
         "<div class='chat-header'>" +
         "  <div>" +
@@ -265,6 +279,7 @@ export function renderDashboardHtml(user: AuthUser): string {
         "    <button id='status-btn' type='button' class='btn-primary'>" + statusBtnLabel + "</button>" +
         "  </div>" +
         "</div>" +
+        historyHtml +
         "<div id='msg-list' class='messages'></div>" +
         (claimedByOther ? "<div class='claim-warning'>Conversația este preluată de <strong>" + esc(conv.assignedAgentName || "alt agent") + "</strong>. Nu poți trimite răspuns public fără transfer (poți lăsa doar o notă internă).</div>" : "") +
         "<div class='canned-bar'><span style='font-size:0.75rem;color:#64748b;font-weight:600;'>Răspunsuri rapide:</span>" + cannedHtml + "</div>" +
@@ -275,6 +290,13 @@ export function renderDashboardHtml(user: AuthUser): string {
         "</form>";
 
       renderMessagesOnly();
+
+      document.querySelectorAll(".hist-jump").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const hid = btn.getAttribute("data-hid");
+          if (hid) void selectConversation(hid);
+        });
+      });
 
       const claimBtn = document.getElementById("claim-btn");
       if (claimBtn) {

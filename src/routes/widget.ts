@@ -12,6 +12,7 @@ import {
   getWorkspaceByPublicKey,
   listCannedResponses,
   listMessages,
+  listVisitorHistory,
   type WorkspaceRecord,
 } from "../chat/service.js";
 import { renderWidgetScript } from "../ui/widget-bundle.js";
@@ -128,6 +129,7 @@ export function registerWidgetRoutes(
   app.post<{
     Body: {
       visitorToken?: unknown;
+      visitorName?: unknown;
       category?: unknown;
       pageUrl?: unknown;
       initialMessage?: unknown;
@@ -143,6 +145,7 @@ export function registerWidgetRoutes(
     const body = request.body ?? {};
     const visitorToken =
       typeof body.visitorToken === "string" ? body.visitorToken.trim() : extractVisitorToken(request);
+    const visitorName = typeof body.visitorName === "string" ? sanitizeText(body.visitorName) : undefined;
     const category = typeof body.category === "string" ? sanitizeText(body.category) : undefined;
     const pageUrl = typeof body.pageUrl === "string" ? sanitizeText(body.pageUrl) : undefined;
     const hasInitialMessage = typeof body.initialMessage === "string" && body.initialMessage.trim().length > 0;
@@ -159,6 +162,7 @@ export function registerWidgetRoutes(
     const result = await createOrResumeVisitorConversation(pool, config.sessionSecret, {
       workspaceId: workspace.id,
       visitorToken: visitorToken || undefined,
+      visitorName: visitorName || undefined,
       category,
       pageUrl,
       initialMessage,
@@ -180,6 +184,26 @@ export function registerWidgetRoutes(
       messages: result.messages,
       created: result.created,
     });
+  });
+
+  app.get("/api/widget/history", { config: widgetRateLimit }, async (request, reply) => {
+    const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
+    if (!workspace) {
+      return;
+    }
+
+    const visitorToken = extractVisitorToken(request);
+    if (!visitorToken) {
+      return reply.code(401).send({ error: "Visitor token required" });
+    }
+
+    const conversations = await listVisitorHistory(
+      pool,
+      config.sessionSecret,
+      workspace.id,
+      visitorToken
+    );
+    return reply.code(200).send({ conversations });
   });
 
   app.get<{
