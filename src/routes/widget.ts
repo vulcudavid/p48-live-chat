@@ -135,6 +135,7 @@ export function registerWidgetRoutes(
       initialMessage?: unknown;
       clientMsgId?: unknown;
       forceNew?: unknown;
+      autoRoute?: unknown;
     };
   }>("/api/widget/conversations", { config: widgetRateLimit }, async (request, reply) => {
     const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
@@ -154,6 +155,7 @@ export function registerWidgetRoutes(
     const clientMsgId =
       typeof body.clientMsgId === "string" ? body.clientMsgId.trim() : undefined;
     const forceNew = body.forceNew === true;
+    const autoRoute = body.autoRoute !== false;
 
     if (hasInitialMessage && (!initialMessage || initialMessage.length > 4000)) {
       return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
@@ -168,6 +170,7 @@ export function registerWidgetRoutes(
       initialMessage,
       clientMsgId,
       forceNew,
+      autoRoute,
     });
 
     if (result.created) {
@@ -183,6 +186,7 @@ export function registerWidgetRoutes(
       conversation: result.conversation,
       messages: result.messages,
       created: result.created,
+      routing: result.routing,
     });
   });
 

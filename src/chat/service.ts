@@ -1,5 +1,10 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import {
+  routeConversation,
+  type AgentRoutingState,
+  type QueueEntry,
+} from "./router.js";
 import { sanitizeText } from "./sanitize.js";
 
 export type ConversationStatus = "open" | "resolved";
@@ -15,7 +20,15 @@ export interface AgentMemberRecord {
   presenceStatus: AgentPresenceStatus;
   maxConcurrentChats: number;
   activeConversationsCount: number;
+  skills: string[];
   presenceUpdatedAt: string;
+}
+
+export interface WidgetRoutingInfo {
+  queued: boolean;
+  queuePosition: number;
+  estimatedWaitSeconds: number;
+  category: string | null;
 }
 
 export interface WorkspaceRecord {
@@ -428,6 +441,7 @@ async function insertMessageTx(
        SET last_seq = last_seq + 1,
            unread_agent_count = 0,
            assigned_agent_id = COALESCE(assigned_agent_id, $3),
+           first_agent_response_at = COALESCE(first_agent_response_at, NOW()),
            last_message_at = NOW(),
            last_message_preview = $2,
            updated_at = NOW()
@@ -511,6 +525,101 @@ export async function addMessage(
   }
 }
 
+export async function getHistoricalWaitSamplesSeconds(
+  pool: Pool | PoolClient,
+  workspaceId: string,
+  limit = 20
+): Promise<number[]> {
+  const { rows } = await pool.query<{ wait_seconds: string | number }>(
+    `SELECT EXTRACT(EPOCH FROM (first_agent_response_at - created_at)) AS wait_seconds
+     FROM conversations
+     WHERE workspace_id = $1
+       AND first_agent_response_at IS NOT NULL
+       AND first_agent_response_at > created_at
+     ORDER BY first_agent_response_at DESC
+     LIMIT $2`,
+    [workspaceId, limit]
+  );
+  // Oldest -> newest so recency weighting in estimateWaitTimeSeconds gives highest weight to latest
+  return rows
+    .map((r) => Number(r.wait_seconds))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .reverse();
+}
+
+async function loadRoutingContextTx(
+  client: PoolClient,
+  workspaceId: string
+): Promise<{
+  agents: AgentRoutingState[];
+  queue: QueueEntry[];
+  waitHistorySeconds: number[];
+}> {
+  const agentsRes = await client.query<{
+    user_id: string;
+    presence_status: AgentPresenceStatus;
+    max_concurrent_chats: number;
+    skills: string[] | null;
+    active_conversations_count: number;
+  }>(
+    `SELECT wm.user_id, wm.presence_status, wm.max_concurrent_chats, wm.skills,
+            (
+              SELECT COUNT(*)::int
+              FROM conversations c
+              WHERE c.workspace_id = wm.workspace_id
+                AND c.assigned_agent_id = wm.user_id
+                AND c.status = 'open'
+            ) AS active_conversations_count
+     FROM workspace_members wm
+     JOIN users u ON u.id = wm.user_id
+     WHERE wm.workspace_id = $1
+       AND u.is_active = TRUE
+       AND wm.role = 'agent'`,
+    [workspaceId]
+  );
+
+  const queueRes = await client.query<{
+    id: string;
+    priority: ConversationPriority;
+    page_url: string | null;
+    created_at: Date | string;
+    is_returning: boolean;
+  }>(
+    `SELECT c.id, c.priority, c.page_url, c.created_at,
+            EXISTS (
+              SELECT 1 FROM conversations c_prev
+              WHERE c_prev.workspace_id = c.workspace_id
+                AND c_prev.visitor_token_hash = c.visitor_token_hash
+                AND c_prev.id <> c.id
+            ) AS is_returning
+     FROM conversations c
+     WHERE c.workspace_id = $1
+       AND c.status = 'open'
+       AND c.assigned_agent_id IS NULL`,
+    [workspaceId]
+  );
+
+  const waitHistorySeconds = await getHistoricalWaitSamplesSeconds(client, workspaceId);
+
+  return {
+    agents: agentsRes.rows.map((r) => ({
+      userId: r.user_id,
+      presenceStatus: r.presence_status,
+      activeConversationsCount: Number(r.active_conversations_count),
+      maxConcurrentChats: Number(r.max_concurrent_chats),
+      skills: r.skills ?? [],
+    })),
+    queue: queueRes.rows.map((r) => ({
+      conversationId: r.id,
+      priority: r.priority,
+      pageUrl: r.page_url,
+      isReturningVisitor: Boolean(r.is_returning),
+      createdAtMs: r.created_at instanceof Date ? r.created_at.getTime() : new Date(r.created_at).getTime(),
+    })),
+    waitHistorySeconds,
+  };
+}
+
 export async function createOrResumeVisitorConversation(
   pool: Pool,
   secret: string,
@@ -523,12 +632,14 @@ export async function createOrResumeVisitorConversation(
     initialMessage?: string;
     clientMsgId?: string;
     forceNew?: boolean;
+    autoRoute?: boolean;
   }
 ): Promise<{
   visitorToken: string;
   conversation: ConversationRecord;
   messages: MessageRecord[];
   created: boolean;
+  routing: WidgetRoutingInfo;
 }> {
   const rawToken = params.visitorToken?.trim() || createVisitorToken();
   const tokenHash = hashVisitorToken(rawToken, secret);
@@ -536,6 +647,15 @@ export async function createOrResumeVisitorConversation(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+
+    const priorRes = await client.query<{ has_prior: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM conversations
+         WHERE workspace_id = $1 AND visitor_token_hash = $2
+       ) AS has_prior`,
+      [params.workspaceId, tokenHash]
+    );
+    const isReturningVisitor = Boolean(priorRes.rows[0]?.has_prior);
 
     if (!params.forceNew && params.visitorToken?.trim()) {
       const existingRes = await client.query<ConversationRow>(
@@ -557,12 +677,43 @@ export async function createOrResumeVisitorConversation(
            ORDER BY seq ASC`,
           [existingConv.id]
         );
+
+        let routing: WidgetRoutingInfo = {
+          queued: false,
+          queuePosition: 0,
+          estimatedWaitSeconds: 0,
+          category: existingConv.category,
+        };
+        if (!existingConv.assignedAgentId) {
+          const ctx = await loadRoutingContextTx(client, params.workspaceId);
+          const decision = routeConversation({
+            agents: [],
+            queue: ctx.queue,
+            request: {
+              conversationId: existingConv.id,
+              category: existingConv.category,
+              priority: existingConv.priority,
+              pageUrl: existingConv.pageUrl,
+              isReturningVisitor,
+              createdAtMs: new Date(existingConv.createdAt).getTime(),
+            },
+            waitHistorySeconds: ctx.waitHistorySeconds,
+          });
+          routing = {
+            queued: true,
+            queuePosition: decision.queuePosition,
+            estimatedWaitSeconds: decision.estimatedWaitSeconds,
+            category: existingConv.category,
+          };
+        }
+
         await client.query("COMMIT");
         return {
           visitorToken: rawToken,
           conversation: existingConv,
           messages: messagesRes.rows.map(mapMessage),
           created: false,
+          routing,
         };
       }
     }
@@ -573,20 +724,44 @@ export async function createOrResumeVisitorConversation(
     const visitorLabel = cleanVisitorName
       ? `${cleanVisitorName} (#${tokenHash.slice(0, 4).toUpperCase()})`
       : `Vizitator #${tokenHash.slice(0, 4).toUpperCase()}`;
-    const category = params.category?.trim() || null;
     const pageUrl = params.pageUrl?.trim() || null;
+    const initialText = params.initialMessage?.trim();
+
+    const routingCtx = await loadRoutingContextTx(client, params.workspaceId);
+    const newId = randomUUID();
+    const decision = routeConversation({
+      agents: params.autoRoute === false ? [] : routingCtx.agents,
+      queue: routingCtx.queue,
+      request: {
+        conversationId: newId,
+        category: params.category?.trim() || null,
+        priority: "normală",
+        pageUrl,
+        initialMessage: initialText ?? null,
+        isReturningVisitor,
+        createdAtMs: Date.now(),
+      },
+      waitHistorySeconds: routingCtx.waitHistorySeconds,
+    });
 
     const inserted = await client.query<ConversationRow>(
-      `INSERT INTO conversations (workspace_id, visitor_token_hash, visitor_label, category, page_url)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO conversations (id, workspace_id, visitor_token_hash, visitor_label, category, page_url, assigned_agent_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING ${CONVERSATION_COLUMNS}`,
-      [params.workspaceId, tokenHash, visitorLabel, category, pageUrl]
+      [
+        newId,
+        params.workspaceId,
+        tokenHash,
+        visitorLabel,
+        decision.department,
+        pageUrl,
+        decision.assignedAgentId,
+      ]
     );
 
     let conversation = mapConversation(inserted.rows[0]!);
     const messages: MessageRecord[] = [];
 
-    const initialText = params.initialMessage?.trim();
     if (initialText) {
       const msgResult = await insertMessageTx(client, {
         conversationId: conversation.id,
@@ -605,6 +780,12 @@ export async function createOrResumeVisitorConversation(
       conversation,
       messages,
       created: true,
+      routing: {
+        queued: decision.queued,
+        queuePosition: decision.queuePosition,
+        estimatedWaitSeconds: decision.estimatedWaitSeconds,
+        category: decision.department,
+      },
     };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
@@ -841,6 +1022,7 @@ interface AgentMemberRow {
   presence_status: AgentPresenceStatus;
   max_concurrent_chats: number;
   active_conversations_count: number;
+  skills: string[] | null;
   presence_updated_at: Date | string;
 }
 
@@ -853,6 +1035,7 @@ function mapAgentMember(row: AgentMemberRow): AgentMemberRecord {
     presenceStatus: row.presence_status,
     maxConcurrentChats: Number(row.max_concurrent_chats),
     activeConversationsCount: Number(row.active_conversations_count),
+    skills: row.skills ?? [],
     presenceUpdatedAt: toIso(row.presence_updated_at),
   };
 }
@@ -863,7 +1046,7 @@ export async function listWorkspaceAgents(
 ): Promise<AgentMemberRecord[]> {
   const { rows } = await pool.query<AgentMemberRow>(
     `SELECT wm.user_id, u.name, u.email, wm.role,
-            wm.presence_status, wm.max_concurrent_chats, wm.presence_updated_at,
+            wm.presence_status, wm.max_concurrent_chats, wm.skills, wm.presence_updated_at,
             (
               SELECT COUNT(*)::int
               FROM conversations c
@@ -878,6 +1061,26 @@ export async function listWorkspaceAgents(
     [workspaceId]
   );
   return rows.map(mapAgentMember);
+}
+
+export async function updateAgentSkills(
+  pool: Pool,
+  workspaceId: string,
+  userId: string,
+  skills: string[]
+): Promise<AgentMemberRecord | null> {
+  const { rows } = await pool.query<{ user_id: string }>(
+    `UPDATE workspace_members
+     SET skills = $3
+     WHERE workspace_id = $1 AND user_id = $2
+     RETURNING user_id`,
+    [workspaceId, userId, skills]
+  );
+  if (!rows[0]) {
+    return null;
+  }
+  const agents = await listWorkspaceAgents(pool, workspaceId);
+  return agents.find((a) => a.userId === userId) ?? null;
 }
 
 export async function updateAgentPresence(
