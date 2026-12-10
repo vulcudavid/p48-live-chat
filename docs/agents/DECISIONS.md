@@ -99,3 +99,28 @@ Pentru a preveni suprapunerea celor 2 agenți reali în pilot (`agent@p48.local`
 ### 4. Consecințe
 - Migrarea incrementală `migrations/003_agent_presence_and_notes.sql` extinde `workspace_members`, asigură `assigned_agent_id` + index pe `conversations` și actualizează constrângerea `CHECK` pe `messages.sender_type`.
 - Teste automate pe PostgreSQL verifică exclusivitatea claim-ului, limita de conversații simultane, transferul și izolarea completă a notelor interne față de `/api/widget/*`.
+
+---
+
+## D-004: Rutare pură (departament/încărcare), coadă FIFO prioritară și estimare timp de așteptare din istoric
+
+- **Data**: 2026-12-10
+- **Status**: approved
+- **Autor**: Agent AI / Echipa P48
+
+### 1. Context
+Pentru cerințele `REQ-M05`, `REQ-T04`, `REQ-W03` și `REQ-W04`, atribuirea conversațiilor noi și ordonarea cozii de așteptare trebuie să fie complet deterministe, fără efecte secundare în nucleul de decizie (`router.ts`), cu fallback în coadă FIFO prioritară (revenirile aceluiași vizitator și paginile prioritare/checkout au prioritate) și estimare a timpului de așteptare învățată din istoricul real din PostgreSQL.
+
+### 2. Alternative Analizate
+- **Opțiunea A (Aleasă)**: **Funcție pură `routeConversation` în `src/chat/router.ts` (zero I/O) + competențe `skills` pe `workspace_members` + timestamp `first_agent_response_at` pe `conversations`**. Permite testarea unitară instantanee a tuturor regulilor de rutare/coadă și calculul estimării din timpii reali de prim răspuns din PostgreSQL, fără a expune date interne ale agenților către `/api/widget/*`.
+- **Opțiunea B (Respinsă)**: Logică de rutare amestecată cu interogări SQL ad-hoc și timp estimat hardcodat — imposibil de testat ca funcție pură (`REQ-T04`) și nu respectă `REQ-W04`.
+
+### 3. Decizia Adoptată
+- **Funcție pură (`src/chat/router.ts`)**: `inferDepartmentFromContext`, `isPriorityPage`, `sortQueueEntries`, `estimateWaitTimeSeconds` și `routeConversation` operează exclusiv pe structuri de date imutabile, fără apeluri DB/rețea.
+- **Rutare pe departament și încărcare**: Se selectează agenții cu `presenceStatus === 'online'` și `activeConversationsCount < maxConcurrentChats`. Dacă departamentul este identificat și există agenți eligibili cu competența respectivă (`skills`), aceștia au prioritate; altfel fallback pe orice agent eligibil; alegerea finală se face pe încărcarea minimă (`activeConversationsCount / maxConcurrentChats`, tie-break determinist).
+- **Coadă FIFO prioritară (`REQ-W03`)**: Dacă niciun agent nu este eligibil, conversația intră în coadă ordonată după scor de prioritate (`urgentă` > `normală` > `scăzută`, plus boost pentru `isReturningVisitor` și pagini prioritare `/checkout`, `/plata`, `/urgente`, `/rezervari`), iar la egalitate strict FIFO (`createdAtMs ASC`).
+- **Estimare din istoric (`REQ-W04`)**: `estimateWaitTimeSeconds` calculează media ponderată pe recență din timpii reali (`first_agent_response_at - created_at`) ai ultimelor conversații din PostgreSQL, scalată cu poziția în coadă.
+- **Izolare widget**: Răspunsul `/api/widget/*` expune doar `{ queued, queuePosition, estimatedWaitSeconds, category }`, niciodată ID-uri, nume, email-uri sau încărcări ale agenților.
+
+### 4. Consecințe
+- Migrarea `migrations/004_routing_and_queue.sql` adaugă `workspace_members.skills` (`TEXT[]`) și `conversations.first_agent_response_at` (`TIMESTAMPTZ`).
