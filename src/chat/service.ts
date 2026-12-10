@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { sanitizeText } from "./sanitize.js";
 
 export type ConversationStatus = "open" | "resolved";
 export type ConversationPriority = "urgentă" | "normală" | "scăzută";
@@ -377,6 +378,12 @@ async function insertMessageTx(
     clientMsgId: string;
   }
 ): Promise<{ message: MessageRecord; conversation: ConversationRecord; deduplicated: boolean }> {
+  // Serialize concurrent writes & dedup checks per conversation row
+  await client.query(
+    `SELECT id FROM conversations WHERE id = $1 FOR UPDATE`,
+    [params.conversationId]
+  );
+
   const existingMsg = await client.query<MessageRow>(
     `SELECT ${MESSAGE_COLUMNS}
      FROM messages
@@ -510,6 +517,7 @@ export async function createOrResumeVisitorConversation(
   params: {
     workspaceId: string;
     visitorToken?: string;
+    visitorName?: string;
     category?: string;
     pageUrl?: string;
     initialMessage?: string;
@@ -559,7 +567,12 @@ export async function createOrResumeVisitorConversation(
       }
     }
 
-    const visitorLabel = `Vizitator #${tokenHash.slice(0, 4).toUpperCase()}`;
+    const cleanVisitorName = params.visitorName
+      ? sanitizeText(params.visitorName).slice(0, 60)
+      : "";
+    const visitorLabel = cleanVisitorName
+      ? `${cleanVisitorName} (#${tokenHash.slice(0, 4).toUpperCase()})`
+      : `Vizitator #${tokenHash.slice(0, 4).toUpperCase()}`;
     const category = params.category?.trim() || null;
     const pageUrl = params.pageUrl?.trim() || null;
 
@@ -673,6 +686,83 @@ export async function listConversations(
     values
   );
 
+  return rows.map(mapConversation);
+}
+
+export async function listVisitorHistory(
+  pool: Pool,
+  secret: string,
+  workspaceId: string,
+  visitorToken: string
+): Promise<Array<ConversationRecord & { messages: MessageRecord[] }>> {
+  if (!visitorToken.trim()) {
+    return [];
+  }
+  const tokenHash = hashVisitorToken(visitorToken.trim(), secret);
+  const { rows: convRows } = await pool.query<ConversationRow>(
+    `SELECT c.id, c.workspace_id, c.visitor_label, c.category, c.status, c.priority,
+            c.assigned_agent_id, u.name AS assigned_agent_name, c.page_url, c.last_seq,
+            c.unread_agent_count, c.last_message_at, c.last_message_preview,
+            c.created_at, c.updated_at, c.resolved_at
+     FROM conversations c
+     LEFT JOIN users u ON u.id = c.assigned_agent_id
+     WHERE c.workspace_id = $1 AND c.visitor_token_hash = $2
+     ORDER BY c.last_message_at DESC
+     LIMIT 20`,
+    [workspaceId, tokenHash]
+  );
+
+  if (convRows.length === 0) {
+    return [];
+  }
+
+  const convIds = convRows.map((r) => r.id);
+  const { rows: msgRows } = await pool.query<MessageRow>(
+    `SELECT ${MESSAGE_COLUMNS}
+     FROM messages
+     WHERE conversation_id = ANY($1::uuid[]) AND sender_type <> 'internal_note'
+     ORDER BY seq ASC`,
+    [convIds]
+  );
+
+  const byConv = new Map<string, MessageRecord[]>();
+  for (const row of msgRows) {
+    const mapped = mapMessage(row);
+    const list = byConv.get(mapped.conversationId) ?? [];
+    list.push(mapped);
+    byConv.set(mapped.conversationId, list);
+  }
+
+  return convRows.map((row) => {
+    const conv = mapConversation(row);
+    return {
+      ...conv,
+      messages: byConv.get(conv.id) ?? [],
+    };
+  });
+}
+
+export async function listVisitorHistoryForAgent(
+  pool: Pool,
+  conversationId: string,
+  workspaceId: string
+): Promise<ConversationRecord[]> {
+  const { rows } = await pool.query<ConversationRow>(
+    `SELECT c2.id, c2.workspace_id, c2.visitor_label, c2.category, c2.status, c2.priority,
+            c2.assigned_agent_id, u.name AS assigned_agent_name, c2.page_url, c2.last_seq,
+            c2.unread_agent_count, c2.last_message_at, c2.last_message_preview,
+            c2.created_at, c2.updated_at, c2.resolved_at
+     FROM conversations c1
+     JOIN conversations c2
+       ON c2.workspace_id = c1.workspace_id
+      AND c2.visitor_token_hash = c1.visitor_token_hash
+      AND c2.id <> c1.id
+     LEFT JOIN users u ON u.id = c2.assigned_agent_id
+     WHERE c1.id = $1 AND c1.workspace_id = $2
+     ORDER BY c2.last_message_at DESC
+     LIMIT 10`,
+    [conversationId, workspaceId]
+  );
   return rows.map(mapConversation);
 }
 

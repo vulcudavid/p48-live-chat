@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import type { AppConfig } from "../config.js";
 import { applyWidgetCorsHeaders, isOriginAllowed } from "../chat/origins.js";
 import type { RealtimeHub } from "../chat/realtime.js";
+import { sanitizeText } from "../chat/sanitize.js";
 import {
   addMessage,
   createOrResumeVisitorConversation,
@@ -11,6 +12,7 @@ import {
   getWorkspaceByPublicKey,
   listCannedResponses,
   listMessages,
+  listVisitorHistory,
   type WorkspaceRecord,
 } from "../chat/service.js";
 import { renderWidgetScript } from "../ui/widget-bundle.js";
@@ -98,31 +100,43 @@ export function registerWidgetRoutes(
     return reply.code(204).send();
   });
 
-  app.get("/api/widget/bootstrap", async (request, reply) => {
-    const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
-    if (!workspace) {
-      return;
+  const widgetRateLimit = {
+    rateLimit: {
+      max: config.widgetRateLimitMax,
+      timeWindow: "1 minute",
+    },
+  };
+
+  app.get(
+    "/api/widget/bootstrap",
+    { config: widgetRateLimit },
+    async (request, reply) => {
+      const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
+      if (!workspace) {
+        return;
+      }
+      const cannedResponses = await listCannedResponses(pool, workspace.id);
+      return reply.code(200).send({
+        workspace: {
+          name: workspace.name,
+          publicKey: workspace.publicKey,
+        },
+        cannedResponses,
+      });
     }
-    const cannedResponses = await listCannedResponses(pool, workspace.id);
-    return reply.code(200).send({
-      workspace: {
-        name: workspace.name,
-        publicKey: workspace.publicKey,
-      },
-      cannedResponses,
-    });
-  });
+  );
 
   app.post<{
     Body: {
       visitorToken?: unknown;
+      visitorName?: unknown;
       category?: unknown;
       pageUrl?: unknown;
       initialMessage?: unknown;
       clientMsgId?: unknown;
       forceNew?: unknown;
     };
-  }>("/api/widget/conversations", async (request, reply) => {
+  }>("/api/widget/conversations", { config: widgetRateLimit }, async (request, reply) => {
     const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
     if (!workspace) {
       return;
@@ -131,21 +145,24 @@ export function registerWidgetRoutes(
     const body = request.body ?? {};
     const visitorToken =
       typeof body.visitorToken === "string" ? body.visitorToken.trim() : extractVisitorToken(request);
-    const category = typeof body.category === "string" ? body.category.trim() : undefined;
-    const pageUrl = typeof body.pageUrl === "string" ? body.pageUrl.trim() : undefined;
+    const visitorName = typeof body.visitorName === "string" ? sanitizeText(body.visitorName) : undefined;
+    const category = typeof body.category === "string" ? sanitizeText(body.category) : undefined;
+    const pageUrl = typeof body.pageUrl === "string" ? sanitizeText(body.pageUrl) : undefined;
+    const hasInitialMessage = typeof body.initialMessage === "string" && body.initialMessage.trim().length > 0;
     const initialMessage =
-      typeof body.initialMessage === "string" ? body.initialMessage.trim() : undefined;
+      typeof body.initialMessage === "string" ? sanitizeText(body.initialMessage) : undefined;
     const clientMsgId =
       typeof body.clientMsgId === "string" ? body.clientMsgId.trim() : undefined;
     const forceNew = body.forceNew === true;
 
-    if (initialMessage && initialMessage.length > 4000) {
-      return reply.code(400).send({ error: "Message is too long" });
+    if (hasInitialMessage && (!initialMessage || initialMessage.length > 4000)) {
+      return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
     }
 
     const result = await createOrResumeVisitorConversation(pool, config.sessionSecret, {
       workspaceId: workspace.id,
       visitorToken: visitorToken || undefined,
+      visitorName: visitorName || undefined,
       category,
       pageUrl,
       initialMessage,
@@ -169,10 +186,30 @@ export function registerWidgetRoutes(
     });
   });
 
+  app.get("/api/widget/history", { config: widgetRateLimit }, async (request, reply) => {
+    const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
+    if (!workspace) {
+      return;
+    }
+
+    const visitorToken = extractVisitorToken(request);
+    if (!visitorToken) {
+      return reply.code(401).send({ error: "Visitor token required" });
+    }
+
+    const conversations = await listVisitorHistory(
+      pool,
+      config.sessionSecret,
+      workspace.id,
+      visitorToken
+    );
+    return reply.code(200).send({ conversations });
+  });
+
   app.get<{
     Params: { id: string };
     Querystring: { afterSeq?: string };
-  }>("/api/widget/conversations/:id/messages", async (request, reply) => {
+  }>("/api/widget/conversations/:id/messages", { config: widgetRateLimit }, async (request, reply) => {
     const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
     if (!workspace) {
       return;
@@ -206,7 +243,7 @@ export function registerWidgetRoutes(
   app.post<{
     Params: { id: string };
     Body: { body?: unknown; clientMsgId?: unknown; visitorToken?: unknown };
-  }>("/api/widget/conversations/:id/messages", async (request, reply) => {
+  }>("/api/widget/conversations/:id/messages", { config: widgetRateLimit }, async (request, reply) => {
     const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
     if (!workspace) {
       return;
@@ -228,7 +265,7 @@ export function registerWidgetRoutes(
       return reply.code(404).send({ error: "Conversation not found" });
     }
 
-    const text = typeof request.body?.body === "string" ? request.body.body.trim() : "";
+    const text = typeof request.body?.body === "string" ? sanitizeText(request.body.body) : "";
     if (!text || text.length > 4000) {
       return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
     }

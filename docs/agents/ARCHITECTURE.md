@@ -15,6 +15,7 @@
 | `src/db/migrate.ts`, `migrations/001_init.sql`, `migrations/002_conversations_and_widget.sql`, `migrations/003_agent_presence_and_notes.sql` | Runner tranzacțional de migrări SQL cu advisory lock (`pg_advisory_lock`) și schema completă (auth + conversații + widget + canned responses + prezență agenți + `internal_note`) |
 | `src/db/seed.ts`, `src/db/seed-workspace.ts` | Seed idempotent pentru cele 4 roluri (`admin`, `supervizor`, `agent`, `vizitator`), workspace-ul `camin-pilot`, `agent2@camin.local` și cele 3 răspunsuri rapide |
 | `src/chat/origins.ts` | Validare strictă a originilor permise (`https://app-camin-rehearsal.vercel.app`, `localhost:*`) și headere CORS pentru widget |
+| `src/chat/sanitize.ts` | Sanitizare strictă anti-XSS (`sanitizeText`: eliminare caractere de control, `<script>`/`<style>` și tag-uri HTML) pe mesaje și metadate |
 | `src/chat/service.ts` | Serviciu conversații persistente, `seq` monotonic per conversație, deduplicare `client_msg_id`, prezență agenți (`online`/`ocupat`/`pauză`), claim exclusiv cu limită simultană, transfer, `internal_note` și `canned_responses` cu variabile |
 | `src/chat/realtime.ts` | Hub WebSocket nativ (`/ws`) cu autentificare cookie (agenți) și token+Origin (vizitatori), `chat:send`, `chat:sync`, `presence:updated`, filtrare `internal_note` față de vizitatori |
 | `src/ui/widget-bundle.ts`, `src/routes/widget.ts` | Bundle JS `<50 KB` cu Shadow DOM (`GET /widget.js`), persistare în `localStorage` și API widget (`/api/widget/*`, fără `internal_note`) |
@@ -43,3 +44,6 @@
 | `tests/origins.test.ts` | Validare allowlist origini (`https://app-camin-rehearsal.vercel.app`, `localhost:*`, respingere spoofing) |
 | `tests/conversations.test.ts` | Flux complet Modul 1 + Widget MVP: seed pilot, `/widget.js` <50 KB, CORS/Origin allowlist, conversații offline, deduplicare, multi-agent, WS live & `chat:sync` |
 | `tests/agent-coordination.test.ts` | Teste PostgreSQL pentru prezență agenți, limită `max_concurrent_chats`, claim exclusiv, blocare răspuns coleg, transfer, izolare `internal_note` și variabile `canned_responses` |
+| `tests/widget-security.test.ts` | Teste de securitate widget: buget `<50 KB`, zero date sensibile în `localStorage`, rate-limiting `/api/widget/*` și sanitizare anti-XSS |
+| `tests/visitor-history.test.ts` | Teste pentru identificarea opțională a vizitatorului (`visitorName`) și istoricul conversațiilor în widget (`/api/widget/history`) și dashboard |
+| `tests/ordering-and-concurrency.test.ts` | 7 teste PostgreSQL dedicate pentru ordonare `seq`, deduplicare paralelă `client_msg_id` (REST & WS), `chat:sync`, coadă offline și cursă paralelă `claim` |

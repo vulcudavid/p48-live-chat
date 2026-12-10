@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { getSessionUser, SESSION_COOKIE_NAME, type AuthUser } from "../auth/session.js";
 import type { AppConfig } from "../config.js";
 import type { RealtimeHub } from "../chat/realtime.js";
+import { sanitizeText } from "../chat/sanitize.js";
 import {
   addMessage,
   claimConversation,
@@ -12,6 +13,7 @@ import {
   listCannedResponses,
   listConversations,
   listMessages,
+  listVisitorHistoryForAgent,
   listWorkspaceAgents,
   markConversationRead,
   normalizePresenceStatus,
@@ -120,8 +122,9 @@ export function registerConversationRoutes(
     const messages = await listMessages(pool, conversation.id, afterSeq, {
       includeInternal: true,
     });
+    const visitorHistory = await listVisitorHistoryForAgent(pool, conversation.id, ctx.workspace.id);
 
-    return reply.code(200).send({ conversation, messages });
+    return reply.code(200).send({ conversation, messages, visitorHistory });
   });
 
   app.post<{
@@ -145,7 +148,7 @@ export function registerConversationRoutes(
       });
     }
 
-    const text = typeof request.body?.body === "string" ? request.body.body.trim() : "";
+    const text = typeof request.body?.body === "string" ? sanitizeText(request.body.body) : "";
     if (!text || text.length > 4000) {
       return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
     }

@@ -5,6 +5,7 @@ export function renderWidgetScript(): string {
 
   var scriptEl = document.currentScript;
   var workspaceKey = (scriptEl && scriptEl.getAttribute("data-workspace-key")) || "camin-pilot";
+  var initialVisitorName = (scriptEl && scriptEl.getAttribute("data-visitor-name")) || "";
   var scriptSrc = (scriptEl && scriptEl.getAttribute("src")) || "";
   var apiOrigin = (scriptEl && scriptEl.getAttribute("data-api-url")) || "";
   if (!apiOrigin) {
@@ -21,9 +22,12 @@ export function renderWidgetScript(): string {
   var state = {
     open: false,
     visitorToken: "",
+    visitorName: initialVisitorName,
     conversationId: "",
     lastSeq: 0,
     messages: [],
+    history: [],
+    showHistory: false,
     cannedResponses: [],
     ws: null,
     wsConnected: false,
@@ -66,7 +70,8 @@ export function renderWidgetScript(): string {
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function formatTime(iso) {
@@ -98,6 +103,9 @@ export function renderWidgetScript(): string {
     ".p48-dot { width: 8px; height: 8px; border-radius: 999px; background: #94a3b8; display: inline-block; }",
     ".p48-dot.live { background: #22c55e; }",
     ".p48-close { background: transparent; border: 0; color: #cbd5e1; font-size: 20px; cursor: pointer; padding: 4px; line-height: 1; }",
+    ".p48-hist-btn { background: rgba(255,255,255,0.14); border: 0; color: #fff; font-size: 11px; border-radius: 6px; padding: 4px 8px; cursor: pointer; margin-right: 4px; }",
+    ".p48-id-box { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }",
+    ".p48-id-input { border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 8px; font-size: 12px; font-family: inherit; }",
     ".p48-body { flex: 1; overflow-y: auto; padding: 12px; background: #f8fafc; display: flex; flex-direction: column; gap: 8px; }",
     ".p48-faq { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }",
     ".p48-faq-title { font-size: 12px; font-weight: 600; color: #334155; margin: 0 0 2px; }",
@@ -120,7 +128,10 @@ export function renderWidgetScript(): string {
     "        <div class='p48-title' id='ws-title'>Suport Cămin (Live Chat)</div>",
     "        <div class='p48-sub'><span class='p48-dot' id='status-dot'></span><span id='status-text'>Conectare...</span></div>",
     "      </div>",
-    "      <button class='p48-close' id='close-btn' type='button' aria-label='Închide'>&times;</button>",
+    "      <div style='display:flex;align-items:center;'>",
+    "        <button class='p48-hist-btn' id='hist-btn' type='button' style='display:none;'>Istoric</button>",
+    "        <button class='p48-close' id='close-btn' type='button' aria-label='Închide'>&times;</button>",
+    "      </div>",
     "    </div>",
     "    <div class='p48-body' id='messages'></div>",
     "    <form class='p48-form' id='composer'>",
@@ -138,6 +149,7 @@ export function renderWidgetScript(): string {
   var panel = shadow.getElementById("panel");
   var launcher = shadow.getElementById("launcher");
   var closeBtn = shadow.getElementById("close-btn");
+  var histBtn = shadow.getElementById("hist-btn");
   var messagesEl = shadow.getElementById("messages");
   var composer = shadow.getElementById("composer");
   var inputEl = shadow.getElementById("msg-input");
@@ -182,7 +194,50 @@ export function renderWidgetScript(): string {
   }
 
   function renderMessages() {
+    if (histBtn) histBtn.style.display = state.visitorToken ? "inline-block" : "none";
     var html = [];
+    if (state.showHistory) {
+      html.push("<div class='p48-faq'><div class='p48-faq-title'>Istoric conversații anterioare</div>");
+      if (state.history.length === 0) {
+        html.push("<div style='font-size:12px;color:#64748b;'>Nu există conversații anterioare.</div>");
+      } else {
+        for (var h = 0; h < state.history.length; h++) {
+          var hc = state.history[h];
+          html.push(
+            "<button type='button' class='p48-faq-btn p48-hist-item' data-hid='" + escapeHtml(hc.id) + "'>" +
+            "<strong>" + escapeHtml(hc.status === "resolved" ? "Rezolvată" : "Deschisă") + "</strong>" +
+            (hc.category ? " · " + escapeHtml(hc.category) : "") +
+            "<div style='font-size:11px;color:#475569;margin-top:2px;'>" + escapeHtml(hc.lastMessagePreview || "(fără mesaje)") + "</div>" +
+            "</button>"
+          );
+        }
+      }
+      html.push("</div>");
+      messagesEl.innerHTML = html.join("");
+      var histItems = messagesEl.querySelectorAll(".p48-hist-item");
+      for (var hi = 0; hi < histItems.length; hi++) {
+        histItems[hi].addEventListener("click", function (ev) {
+          var hid = ev.currentTarget.getAttribute("data-hid");
+          var found = state.history.find(function (x) { return x.id === hid; });
+          if (!found) return;
+          state.showHistory = false;
+          state.conversationId = found.id;
+          state.messages = found.messages || [];
+          state.lastSeq = found.lastSeq || 0;
+          saveSession();
+          renderMessages();
+        });
+      }
+      return;
+    }
+    if (!state.conversationId) {
+      html.push(
+        "<div class='p48-id-box'>" +
+        "<label for='p48-vname' style='font-weight:600;color:#334155;'>Identificare opțională (ex. Cameră / Alias)</label>" +
+        "<input class='p48-id-input' id='p48-vname' type='text' maxlength='60' placeholder='Opțional — poți lăsa gol' value='" + escapeHtml(state.visitorName || "") + "' />" +
+        "</div>"
+      );
+    }
     if (state.cannedResponses.length > 0) {
       html.push("<div class='p48-faq'><div class='p48-faq-title'>Întrebări frecvente / Categorii rapide</div>");
       for (var i = 0; i < state.cannedResponses.length; i++) {
@@ -207,6 +262,13 @@ export function renderWidgetScript(): string {
     }
     messagesEl.innerHTML = html.join("");
     messagesEl.scrollTop = messagesEl.scrollHeight;
+
+    var vnameEl = shadow.getElementById("p48-vname");
+    if (vnameEl) {
+      vnameEl.addEventListener("input", function (ev) {
+        state.visitorName = ev.target.value;
+      });
+    }
 
     var faqBtns = messagesEl.querySelectorAll(".p48-faq-btn");
     for (var b = 0; b < faqBtns.length; b++) {
@@ -314,6 +376,7 @@ export function renderWidgetScript(): string {
           method: "POST",
           body: JSON.stringify({
             visitorToken: state.visitorToken || undefined,
+            visitorName: state.visitorName ? String(state.visitorName).trim() : undefined,
             category: category || undefined,
             pageUrl: window.location.href,
             initialMessage: body,
@@ -357,6 +420,21 @@ export function renderWidgetScript(): string {
     state.open = false;
     panel.classList.remove("open");
   });
+
+  if (histBtn) {
+    histBtn.addEventListener("click", async function () {
+      state.showHistory = !state.showHistory;
+      if (state.showHistory && state.visitorToken) {
+        try {
+          var data = await apiFetch("/api/widget/history", { method: "GET" });
+          state.history = Array.isArray(data.conversations) ? data.conversations : [];
+        } catch (_) {
+          state.history = [];
+        }
+      }
+      renderMessages();
+    });
+  }
 
   composer.addEventListener("submit", function (e) {
     e.preventDefault();

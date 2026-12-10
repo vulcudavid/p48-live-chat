@@ -13,6 +13,7 @@ export interface AppConfig {
   databaseUrl: string;
   sessionSecret: string;
   loginRateLimitMax: number;
+  widgetRateLimitMax: number;
   workerIntervalMs: number;
 }
 
@@ -53,6 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const loginRateLimitMax = parsePositiveInt(env.LOGIN_RATE_LIMIT_MAX, 10, "LOGIN_RATE_LIMIT_MAX");
+  const widgetRateLimitMax = parsePositiveInt(env.WIDGET_RATE_LIMIT_MAX, 60, "WIDGET_RATE_LIMIT_MAX");
   const workerIntervalMs = parsePositiveInt(env.WORKER_INTERVAL_MS, 60000, "WORKER_INTERVAL_MS");
 
   return {
@@ -63,6 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl,
     sessionSecret,
     loginRateLimitMax,
+    widgetRateLimitMax,
     workerIntervalMs,
   };
 }
