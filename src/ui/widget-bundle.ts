@@ -34,7 +34,8 @@ export function renderWidgetScript(): string {
     reconnectAttempts: 0,
     reconnectTimer: null,
     unreadCount: 0,
-    sending: false
+    sending: false,
+    queueInfo: null
   };
 
   function loadSession() {
@@ -106,6 +107,7 @@ export function renderWidgetScript(): string {
     ".p48-hist-btn { background: rgba(255,255,255,0.14); border: 0; color: #fff; font-size: 11px; border-radius: 6px; padding: 4px 8px; cursor: pointer; margin-right: 4px; }",
     ".p48-id-box { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }",
     ".p48-id-input { border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 8px; font-size: 12px; font-family: inherit; }",
+    ".p48-queue-banner { background: #fef3c7; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 8px 10px; font-size: 12px; }",
     ".p48-body { flex: 1; overflow-y: auto; padding: 12px; background: #f8fafc; display: flex; flex-direction: column; gap: 8px; }",
     ".p48-faq { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }",
     ".p48-faq-title { font-size: 12px; font-weight: 600; color: #334155; margin: 0 0 2px; }",
@@ -238,6 +240,15 @@ export function renderWidgetScript(): string {
         "</div>"
       );
     }
+    if (state.queueInfo && state.queueInfo.queued) {
+      var secs = Number(state.queueInfo.estimatedWaitSeconds || 120);
+      var waitText = secs < 60 ? ("~" + secs + " sec") : ("~" + Math.ceil(secs / 60) + " min");
+      html.push(
+        "<div class='p48-queue-banner'>" +
+        "În coada de așteptare (poziția #" + escapeHtml(state.queueInfo.queuePosition || 1) + ") · Timp estimat: <strong>" + escapeHtml(waitText) + "</strong>" +
+        "</div>"
+      );
+    }
     if (state.cannedResponses.length > 0) {
       html.push("<div class='p48-faq'><div class='p48-faq-title'>Întrebări frecvente / Categorii rapide</div>");
       for (var i = 0; i < state.cannedResponses.length; i++) {
@@ -343,6 +354,9 @@ export function renderWidgetScript(): string {
           mergeMessages([frame.payload.message]);
         } else if (frame.type === "message:new" && frame.payload && frame.payload.message) {
           var m = frame.payload.message;
+          if (m.senderType === "agent") {
+            state.queueInfo = null;
+          }
           if (!state.open && m.senderType === "agent") {
             state.unreadCount += 1;
             updateBadge();
@@ -385,6 +399,7 @@ export function renderWidgetScript(): string {
         });
         state.visitorToken = created.visitorToken;
         state.conversationId = created.conversation.id;
+        state.queueInfo = created.routing || null;
         saveSession();
         mergeMessages(created.messages || []);
         connectWs();

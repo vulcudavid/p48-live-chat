@@ -225,6 +225,7 @@ describe("Module 1: Real-time conversations, widget MVP, multi-agent and origin 
         pageUrl: "https://app-camin-rehearsal.vercel.app/echipamente",
         initialMessage: "Mașina de spălat nr. 2 nu stoarce.",
         clientMsgId: "msg-init-1",
+        autoRoute: false,
       },
     });
     expect(createRes.statusCode).toBe(201);
@@ -342,7 +343,7 @@ describe("Module 1: Real-time conversations, widget MVP, multi-agent and origin 
       method: "POST",
       url: `/api/widget/conversations?workspaceKey=${DEFAULT_WORKSPACE_KEY}`,
       headers: { origin: "https://app-camin-rehearsal.vercel.app" },
-      payload: { initialMessage: "Salut de pe Vercel!", clientMsgId: randomUUID() },
+      payload: { initialMessage: "Salut de pe Vercel!", clientMsgId: randomUUID(), autoRoute: false },
     });
     const { visitorToken, conversation } = createRes.json();
 

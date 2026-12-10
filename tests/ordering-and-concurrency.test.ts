@@ -365,6 +365,21 @@ describe("Message ordering (seq), deduplication (client_msg_id), WS chat:sync & 
     const agent1Cookie = await loginAs(app, "agent@p48.local", seedEnv.SEED_AGENT_PASSWORD!);
     const agent2Cookie = await loginAs(app, "agent2@camin.local", seedEnv.SEED_AGENT2_PASSWORD!);
 
+    await Promise.all([
+      app.inject({
+        method: "PATCH",
+        url: "/api/agents/me/presence",
+        headers: { cookie: agent1Cookie },
+        payload: { presenceStatus: "online", maxConcurrentChats: 50 },
+      }),
+      app.inject({
+        method: "PATCH",
+        url: "/api/agents/me/presence",
+        headers: { cookie: agent2Cookie },
+        payload: { presenceStatus: "online", maxConcurrentChats: 50 },
+      }),
+    ]);
+
     const createRes = await app.inject({
       method: "POST",
       url: "/api/widget/conversations",
@@ -373,6 +388,7 @@ describe("Message ordering (seq), deduplication (client_msg_id), WS chat:sync & 
         workspaceKey: "camin-pilot",
         initialMessage: "Cursă preluare paralelă",
         clientMsgId: "race-claim-1",
+        autoRoute: false,
       },
     });
     expect(createRes.statusCode).toBe(201);

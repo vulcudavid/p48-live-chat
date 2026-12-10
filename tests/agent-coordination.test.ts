@@ -91,6 +91,7 @@ describe("Multi-agent coordination: presence, exclusive claim, transfer & intern
         initialMessage,
         clientMsgId: randomUUID(),
         forceNew: true,
+        autoRoute: false,
       },
     });
     expect(res.statusCode).toBe(201);
