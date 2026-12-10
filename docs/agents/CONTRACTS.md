@@ -84,7 +84,8 @@ Cheie primară compusă: `PRIMARY KEY (workspace_id, user_id)`.
 | `visitor_token_hash` | `TEXT` | `NOT NULL` |
 | `visitor_label` | `TEXT` | `NOT NULL DEFAULT 'Vizitator'` |
 | `category` | `TEXT` | nullable |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved'))` |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'offline_ticket', 'resolved'))` |
+| `visitor_email` | `TEXT` | nullable (setat pe `offline_ticket`) |
 | `priority` | `TEXT` | `NOT NULL DEFAULT 'normală' CHECK (priority IN ('urgentă', 'normală', 'scăzută'))` |
 | `assigned_agent_id` | `UUID` | `REFERENCES users(id) ON DELETE SET NULL` |
 | `page_url` | `TEXT` | nullable |
@@ -187,8 +188,9 @@ Necesită cookie `p48_session` valid și neexpirat.
 
 - `GET /widget.js` (public): livrează bundle-ul JS Shadow DOM (`Content-Type: application/javascript; charset=utf-8`, `Cross-Origin-Resource-Policy: cross-origin`, dimensiune `< 50 KB`).
 - `OPTIONS /api/widget/*`: preflight CORS validat prin `workspaceKey` + `Origin` (`204 No Content` dacă e permis, `403` fără headere CORS dacă e respins).
-- `GET /api/widget/bootstrap?workspaceKey=<key>`: returnează configurarea publică a workspace-ului și lista de `cannedResponses` (întrebări frecvente / categorii rapide).
-- `POST /api/widget/conversations?workspaceKey=<key>`: creează sau reia conversația deschisă a vizitatorului (`visitorToken`, `category`, `pageUrl`, `initialMessage`, `clientMsgId`) și returnează `{ visitorToken, conversation, messages, created }`.
+- `GET /api/widget/bootstrap?workspaceKey=<key>`: returnează configurarea publică a workspace-ului, `cannedResponses` și flag-ul `isOffline` (`true` când niciun agent nu este `online`).
+- `POST /api/widget/conversations?workspaceKey=<key>`: creează sau reia conversația deschisă a vizitatorului (`visitorToken`, `category`, `pageUrl`, `initialMessage`, `clientMsgId`) și returnează `{ visitorToken, conversation, messages, created, routing }`.
+- `POST /api/widget/offline-tickets?workspaceKey=<key>`: creează un tichet offline (`status = 'offline_ticket'`, `email` validat anti header-injection, `message`) și trimite email de confirmare (`ticket_confirmation`) via SMTP sau `email_outbox` (`201 Created`, rate-limited).
 - `GET /api/widget/conversations/:id/messages?workspaceKey=<key>&afterSeq=<n>`: necesită `X-Visitor-Token` sau query `visitorToken`; returnează `{ conversation, messages }`.
 - `POST /api/widget/conversations/:id/messages?workspaceKey=<key>`: necesită `X-Visitor-Token` sau `visitorToken` în body; persistă mesajul (`body`, `clientMsgId`) și notifică în timp real agenții (`201` nou / `200` deduplicat).
 

@@ -124,3 +124,26 @@ Pentru cerințele `REQ-M05`, `REQ-T04`, `REQ-W03` și `REQ-W04`, atribuirea conv
 
 ### 4. Consecințe
 - Migrarea `migrations/004_routing_and_queue.sql` adaugă `workspace_members.skills` (`TEXT[]`) și `conversations.first_agent_response_at` (`TIMESTAMPTZ`).
+
+---
+
+## D-005: Tichete offline (`offline_ticket`) și serviciu de email SMTP + outbox persistat în PostgreSQL
+
+- **Data**: 2026-12-10
+- **Status**: approved
+- **Autor**: Agent AI / Echipa P48
+
+### 1. Context
+Conform `REQ-M06` și `REQ-D04`, când niciun agent nu este `online`, vizitatorul trebuie să poată trimite un tichet offline cu adresa sa de email și să primească confirmare pe email, iar când un agent răspunde din `/dashboard` la acel tichet, răspunsul trebuie trimis automat pe email către vizitator.
+
+### 2. Alternative Analizate
+- **Opțiunea A (Aleasă)**: **Client SMTP nativ Node.js (`net`/`tls`) configurabil din `.env` (`SMTP_*`) + tabelă `email_outbox` în PostgreSQL ca fallback determinist când SMTP nu este configurat**. Zero dependențe externe noi, zero vulnerabilități suplimentare la `npm audit`, auditabilitate completă în DB și testabilitate deterministă fără server SMTP extern.
+- **Opțiunea B (Respinsă)**: Adăugarea `nodemailer` + mock-uri în memorie — introduce dependențe externe și nu persistă email-urile în DB în lipsa SMTP.
+
+### 3. Decizia Adoptată
+- **Status `offline_ticket` & `visitor_email`**: `conversations.status` acceptă `'open' | 'offline_ticket' | 'resolved'`, iar `conversations.visitor_email` stochează adresa de email validată strict (blocând `\r`, `\n`, `\0` — anti header-injection).
+- **Widget & Bootstrap**: `GET /api/widget/bootstrap` expune `isOffline` (`onlineAgentsCount === 0`); când `isOffline === true`, widget-ul afișează formularul offline (email + mesaj) și apelează `POST /api/widget/offline-tickets` (protejat cu rate-limit și CORS/Origin allowlist).
+- **Email automat la confirmare și răspuns agent**: Crearea tichetului trimite email `ticket_confirmation`; răspunsul public al agentului din `/dashboard` (`POST /api/conversations/:id/messages`, exclus `internal_note`) către un `offline_ticket` cu `visitorEmail` trimite automat email `agent_reply`.
+
+### 4. Consecințe
+- Migrarea `migrations/006_offline_tickets_and_email.sql` actualizează `conversations_status_check`, adaugă `visitor_email` și creează tabela `email_outbox`.

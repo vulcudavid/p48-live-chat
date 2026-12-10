@@ -7,6 +7,8 @@ import type { RealtimeHub } from "../chat/realtime.js";
 import { sanitizeText } from "../chat/sanitize.js";
 import {
   addMessage,
+  countOnlineAgents,
+  createOfflineTicket,
   createOrResumeVisitorConversation,
   getConversationForVisitor,
   getWorkspaceByPublicKey,
@@ -15,6 +17,7 @@ import {
   listVisitorHistory,
   type WorkspaceRecord,
 } from "../chat/service.js";
+import { sendNotificationEmail, validateEmailAddress } from "../notifications/email.js";
 import { renderWidgetScript } from "../ui/widget-bundle.js";
 
 function extractWorkspaceKey(request: FastifyRequest): string {
@@ -115,13 +118,17 @@ export function registerWidgetRoutes(
       if (!workspace) {
         return;
       }
-      const cannedResponses = await listCannedResponses(pool, workspace.id);
+      const [cannedResponses, onlineAgentsCount] = await Promise.all([
+        listCannedResponses(pool, workspace.id),
+        countOnlineAgents(pool, workspace.id),
+      ]);
       return reply.code(200).send({
         workspace: {
           name: workspace.name,
           publicKey: workspace.publicKey,
         },
         cannedResponses,
+        isOffline: onlineAgentsCount === 0,
       });
     }
   );
@@ -187,6 +194,77 @@ export function registerWidgetRoutes(
       messages: result.messages,
       created: result.created,
       routing: result.routing,
+    });
+  });
+
+  app.post<{
+    Body: {
+      visitorToken?: unknown;
+      visitorName?: unknown;
+      email?: unknown;
+      category?: unknown;
+      pageUrl?: unknown;
+      message?: unknown;
+      clientMsgId?: unknown;
+    };
+  }>("/api/widget/offline-tickets", { config: widgetRateLimit }, async (request, reply) => {
+    const workspace = await resolveAndAuthorizeWidget(request, reply, pool);
+    if (!workspace) {
+      return;
+    }
+
+    const body = request.body ?? {};
+    const validEmail = validateEmailAddress(body.email);
+    if (!validEmail) {
+      return reply.code(400).send({ error: "Valid email address is required" });
+    }
+
+    const messageText = typeof body.message === "string" ? sanitizeText(body.message) : "";
+    if (!messageText || messageText.length > 4000) {
+      return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
+    }
+
+    const visitorToken =
+      typeof body.visitorToken === "string" ? body.visitorToken.trim() : extractVisitorToken(request);
+    const visitorName = typeof body.visitorName === "string" ? sanitizeText(body.visitorName) : undefined;
+    const category = typeof body.category === "string" ? sanitizeText(body.category) : undefined;
+    const pageUrl = typeof body.pageUrl === "string" ? sanitizeText(body.pageUrl) : undefined;
+    const clientMsgId = typeof body.clientMsgId === "string" ? body.clientMsgId.trim() : undefined;
+
+    const created = await createOfflineTicket(pool, config.sessionSecret, {
+      workspaceId: workspace.id,
+      visitorToken: visitorToken || undefined,
+      visitorName: visitorName || undefined,
+      visitorEmail: validEmail,
+      category,
+      pageUrl,
+      message: messageText,
+      clientMsgId,
+    });
+
+    const emailDelivery = await sendNotificationEmail(
+      pool,
+      {
+        conversationId: created.conversation.id,
+        recipientEmail: validEmail,
+        subject: `Confirmare tichet suport — ${workspace.name}`,
+        bodyText: `Bună,\n\nAm înregistrat tichetul tău de suport (${created.conversation.id.slice(0, 8)}):\n"${messageText}"\n\nÎți vom răspunde pe această adresă de email.`,
+        kind: "ticket_confirmation",
+      },
+      config.smtp
+    );
+
+    realtime.broadcastConversationCreated(workspace.id, created.conversation);
+    realtime.broadcastMessage(workspace.id, created.conversation, created.message);
+
+    return reply.code(201).send({
+      visitorToken: created.visitorToken,
+      conversation: created.conversation,
+      message: created.message,
+      emailDelivery: {
+        deliveryMode: emailDelivery.deliveryMode,
+        status: emailDelivery.status,
+      },
     });
   });
 
