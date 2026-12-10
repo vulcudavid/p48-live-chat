@@ -1040,6 +1040,104 @@ function mapAgentMember(row: AgentMemberRow): AgentMemberRecord {
   };
 }
 
+export async function reassignAgentConversationsTx(
+  client: PoolClient,
+  params: {
+    workspaceId: string;
+    timedOutAgentId: string;
+    now: Date;
+  }
+): Promise<
+  Array<{
+    conversation: ConversationRecord;
+    systemMessage: MessageRecord;
+    newAgentId: string | null;
+    newAgentName: string | null;
+  }>
+> {
+  const convsRes = await client.query<ConversationRow>(
+    `SELECT ${CONVERSATION_COLUMNS}
+     FROM conversations
+     WHERE workspace_id = $1
+       AND assigned_agent_id = $2
+       AND status = 'open'
+     ORDER BY created_at ASC
+     FOR UPDATE`,
+    [params.workspaceId, params.timedOutAgentId]
+  );
+
+  if (convsRes.rows.length === 0) {
+    return [];
+  }
+
+  const results: Array<{
+    conversation: ConversationRecord;
+    systemMessage: MessageRecord;
+    newAgentId: string | null;
+    newAgentName: string | null;
+  }> = [];
+
+  for (const row of convsRes.rows) {
+    const conv = mapConversation(row);
+    const routingCtx = await loadRoutingContextTx(client, params.workspaceId);
+    const eligibleAgents = routingCtx.agents.filter(
+      (a) => a.userId !== params.timedOutAgentId
+    );
+
+    const decision = routeConversation({
+      agents: eligibleAgents,
+      queue: routingCtx.queue,
+      request: {
+        conversationId: conv.id,
+        category: conv.category,
+        priority: conv.priority,
+        pageUrl: conv.pageUrl,
+        isReturningVisitor: false,
+        createdAtMs: new Date(conv.createdAt).getTime(),
+      },
+      waitHistorySeconds: routingCtx.waitHistorySeconds,
+    });
+
+    let newAgentName: string | null = null;
+    if (decision.assignedAgentId) {
+      const nameRes = await client.query<{ name: string }>(
+        `SELECT name FROM users WHERE id = $1 LIMIT 1`,
+        [decision.assignedAgentId]
+      );
+      newAgentName = nameRes.rows[0]?.name ?? "Agent";
+    }
+
+    await client.query(
+      `UPDATE conversations
+       SET assigned_agent_id = $2,
+           updated_at = $3
+       WHERE id = $1`,
+      [conv.id, decision.assignedAgentId, params.now]
+    );
+
+    const systemBody = newAgentName
+      ? `Te-am transferat la ${newAgentName} pentru a continua discuția.`
+      : "Agentul s-a deconectat; conversația a fost repusă în coadă pentru următorul agent disponibil.";
+
+    const msgResult = await insertMessageTx(client, {
+      conversationId: conv.id,
+      senderType: "system",
+      senderName: "Sistem",
+      body: systemBody,
+      clientMsgId: `failover-${conv.id}-${params.now.getTime()}-${randomUUID().slice(0, 8)}`,
+    });
+
+    results.push({
+      conversation: msgResult.conversation,
+      systemMessage: msgResult.message,
+      newAgentId: decision.assignedAgentId,
+      newAgentName,
+    });
+  }
+
+  return results;
+}
+
 export async function listWorkspaceAgents(
   pool: Pool,
   workspaceId: string

@@ -1,4 +1,10 @@
 import type { Pool } from "pg";
+import type { RealtimeHub } from "./realtime.js";
+import {
+  reassignAgentConversationsTx,
+  type ConversationRecord,
+  type MessageRecord,
+} from "./service.js";
 
 export interface Clock {
   now(): Date;
@@ -11,6 +17,13 @@ export const systemClock: Clock = {
 export interface TimedOutAgentRecord {
   workspaceId: string;
   userId: string;
+}
+
+export interface FailoverReassignment {
+  conversation: ConversationRecord;
+  systemMessage: MessageRecord;
+  newAgentId: string | null;
+  newAgentName: string | null;
 }
 
 export async function recordAgentHeartbeat(
@@ -44,8 +57,12 @@ export async function processAgentHeartbeatTimeouts(
   options: {
     timeoutMs?: number;
     clock?: Clock;
+    realtime?: RealtimeHub;
   } = {}
-): Promise<{ timedOutAgents: TimedOutAgentRecord[] }> {
+): Promise<{
+  timedOutAgents: TimedOutAgentRecord[];
+  reassigned: FailoverReassignment[];
+}> {
   const clock = options.clock ?? systemClock;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const now = clock.now();
@@ -53,6 +70,7 @@ export async function processAgentHeartbeatTimeouts(
 
   const client = await pool.connect();
   const timedOutAgents: TimedOutAgentRecord[] = [];
+  const reassigned: FailoverReassignment[] = [];
   try {
     await client.query("BEGIN");
 
@@ -80,14 +98,36 @@ export async function processAgentHeartbeatTimeouts(
         workspaceId: row.workspace_id,
         userId: row.user_id,
       });
+
+      const moved = await reassignAgentConversationsTx(client, {
+        workspaceId: row.workspace_id,
+        timedOutAgentId: row.user_id,
+        now,
+      });
+      reassigned.push(...moved);
     }
 
     await client.query("COMMIT");
-    return { timedOutAgents };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw err;
   } finally {
     client.release();
   }
+
+  if (options.realtime) {
+    for (const item of reassigned) {
+      options.realtime.broadcastMessage(
+        item.conversation.workspaceId,
+        item.conversation,
+        item.systemMessage
+      );
+      options.realtime.broadcastConversationUpdated(
+        item.conversation.workspaceId,
+        item.conversation
+      );
+    }
+  }
+
+  return { timedOutAgents, reassigned };
 }
