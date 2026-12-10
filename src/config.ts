@@ -5,6 +5,15 @@ export class ConfigError extends Error {
   }
 }
 
+export interface SmtpConfig {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  from: string;
+  secure: boolean;
+}
+
 export interface AppConfig {
   nodeEnv: string;
   isProduction: boolean;
@@ -16,6 +25,7 @@ export interface AppConfig {
   widgetRateLimitMax: number;
   workerIntervalMs: number;
   agentHeartbeatTimeoutMs: number;
+  smtp: SmtpConfig | null;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -63,6 +73,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     "AGENT_HEARTBEAT_TIMEOUT_MS"
   );
 
+  const smtpHost = (env.SMTP_HOST ?? "").trim();
+  const smtp: SmtpConfig | null = smtpHost
+    ? {
+        host: smtpHost,
+        port: parsePositiveInt(env.SMTP_PORT, 587, "SMTP_PORT"),
+        user: (env.SMTP_USER ?? "").trim(),
+        pass: env.SMTP_PASS ?? "",
+        from: (env.SMTP_FROM ?? "support@p48.local").trim(),
+        secure: (env.SMTP_SECURE ?? "").trim().toLowerCase() === "true",
+      }
+    : null;
+
   return {
     nodeEnv,
     isProduction,
@@ -74,5 +96,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     widgetRateLimitMax,
     workerIntervalMs,
     agentHeartbeatTimeoutMs,
+    smtp,
   };
 }
