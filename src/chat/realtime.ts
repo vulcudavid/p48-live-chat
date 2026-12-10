@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { getSessionUser, SESSION_COOKIE_NAME, type AuthUser } from "../auth/session.js";
 import type { AppConfig } from "../config.js";
 import { isOriginAllowed } from "./origins.js";
+import { sanitizeText } from "./sanitize.js";
 import {
   addMessage,
   getConversationForAgent,
@@ -299,7 +300,7 @@ export class RealtimeHub {
     }
 
     if (frame.type === "chat:send") {
-      const body = typeof payload.body === "string" ? payload.body.trim() : "";
+      const body = typeof payload.body === "string" ? sanitizeText(payload.body) : "";
       if (!body || body.length > 4000) {
         sendJson(ws, "error", { message: "Message body must be between 1 and 4000 characters" });
         return;

@@ -26,9 +26,11 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   await app.register(formbody);
   await app.register(rateLimit, {
     global: false,
-    errorResponseBuilder: () => ({
+    errorResponseBuilder: (request) => ({
       statusCode: 429,
-      error: "Too many login attempts",
+      error: request.url.startsWith("/api/widget")
+        ? "Too many widget requests"
+        : "Too many login attempts",
     }),
   });
 

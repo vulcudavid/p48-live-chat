@@ -137,7 +137,7 @@ export function renderDashboardHtml(user: AuthUser): string {
     const wsStatusEl = document.getElementById("ws-status");
 
     function esc(s) {
-      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
     }
 
     function fmtTime(iso) {

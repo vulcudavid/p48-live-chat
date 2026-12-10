@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { getSessionUser, SESSION_COOKIE_NAME, type AuthUser } from "../auth/session.js";
 import type { AppConfig } from "../config.js";
 import type { RealtimeHub } from "../chat/realtime.js";
+import { sanitizeText } from "../chat/sanitize.js";
 import {
   addMessage,
   claimConversation,
@@ -145,7 +146,7 @@ export function registerConversationRoutes(
       });
     }
 
-    const text = typeof request.body?.body === "string" ? request.body.body.trim() : "";
+    const text = typeof request.body?.body === "string" ? sanitizeText(request.body.body) : "";
     if (!text || text.length > 4000) {
       return reply.code(400).send({ error: "Message body must be between 1 and 4000 characters" });
     }
