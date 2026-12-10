@@ -15,6 +15,7 @@ export interface AppConfig {
   loginRateLimitMax: number;
   widgetRateLimitMax: number;
   workerIntervalMs: number;
+  agentHeartbeatTimeoutMs: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -56,6 +57,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const loginRateLimitMax = parsePositiveInt(env.LOGIN_RATE_LIMIT_MAX, 10, "LOGIN_RATE_LIMIT_MAX");
   const widgetRateLimitMax = parsePositiveInt(env.WIDGET_RATE_LIMIT_MAX, 60, "WIDGET_RATE_LIMIT_MAX");
   const workerIntervalMs = parsePositiveInt(env.WORKER_INTERVAL_MS, 60000, "WORKER_INTERVAL_MS");
+  const agentHeartbeatTimeoutMs = parsePositiveInt(
+    env.AGENT_HEARTBEAT_TIMEOUT_MS,
+    30000,
+    "AGENT_HEARTBEAT_TIMEOUT_MS"
+  );
 
   return {
     nodeEnv,
@@ -67,5 +73,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     loginRateLimitMax,
     widgetRateLimitMax,
     workerIntervalMs,
+    agentHeartbeatTimeoutMs,
   };
 }

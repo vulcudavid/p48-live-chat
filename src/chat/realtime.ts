@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { getSessionUser, SESSION_COOKIE_NAME, type AuthUser } from "../auth/session.js";
 import type { AppConfig } from "../config.js";
 import { isOriginAllowed } from "./origins.js";
+import { recordAgentHeartbeat } from "./presence-monitor.js";
 import { sanitizeText } from "./sanitize.js";
 import {
   addMessage,
@@ -187,13 +188,14 @@ export class RealtimeHub {
   private registerSocket(ws: WebSocket, meta: ClientMeta): void {
     this.metaBySocket.set(ws, meta);
 
-    if (meta.role === "agent") {
+    if (meta.role === "agent" && meta.user) {
       let set = this.agentSockets.get(meta.workspaceId);
       if (!set) {
         set = new Set();
         this.agentSockets.set(meta.workspaceId, set);
       }
       set.add(ws);
+      void recordAgentHeartbeat(this.pool, meta.workspaceId, meta.user.id).catch(() => undefined);
       sendJson(ws, "connected", {
         role: "agent",
         workspaceId: meta.workspaceId,
@@ -266,6 +268,15 @@ export class RealtimeHub {
     }
 
     const payload = frame.payload ?? {};
+
+    if (frame.type === "agent:heartbeat" && meta.role === "agent" && meta.user) {
+      const recorded = await recordAgentHeartbeat(this.pool, meta.workspaceId, meta.user.id);
+      sendJson(ws, "agent:heartbeat:ack", {
+        ok: Boolean(recorded),
+        lastHeartbeatAt: recorded?.lastHeartbeatAt ?? null,
+      });
+      return;
+    }
 
     if (frame.type === "chat:sync") {
       const targetConversationId =

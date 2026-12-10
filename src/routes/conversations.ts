@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { getSessionUser, SESSION_COOKIE_NAME, type AuthUser } from "../auth/session.js";
 import type { AppConfig } from "../config.js";
 import type { RealtimeHub } from "../chat/realtime.js";
+import { recordAgentHeartbeat } from "../chat/presence-monitor.js";
 import { sanitizeText } from "../chat/sanitize.js";
 import {
   addMessage,
@@ -336,6 +337,23 @@ export function registerConversationRoutes(
 
     realtime.broadcastPresenceUpdated(ctx.workspace.id, agent);
     return reply.code(200).send({ agent });
+  });
+
+  app.post("/api/agents/me/heartbeat", async (request, reply) => {
+    const ctx = await requireAgentContext(request, reply, pool, config);
+    if (!ctx) {
+      return;
+    }
+
+    const recorded = await recordAgentHeartbeat(pool, ctx.workspace.id, ctx.user.id);
+    if (!recorded) {
+      return reply.code(404).send({ error: "Agent membership not found" });
+    }
+
+    return reply.code(200).send({
+      ok: true,
+      lastHeartbeatAt: recorded.lastHeartbeatAt,
+    });
   });
 
   app.get("/api/canned-responses", async (request, reply) => {
